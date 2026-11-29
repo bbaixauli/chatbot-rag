@@ -14,7 +14,10 @@ de enviarlo, en este orden:
 La estimación no depende del tokenizador de cada modelo: caracteres entre caracteres por token,
 más un coste fijo por mensaje (la plantilla del chat). Los caracteres por token son 3,5 (algo
 conservador en español), un valor fijo de la configuración o el calibrado para el modelo con
-el recuento del servidor (#102, ver `token_estimates.py`).
+el recuento del servidor (#102, ver `token_estimates.py`). Los caracteres son la longitud
+ponderada (#103, ver `text_weight.py`): los dígitos y signos cuentan más que las letras, así
+que un texto numérico o tabular se estima más alto que una prosa de la misma longitud. Los
+presupuestos en caracteres (`tokens_to_chars`, `documents_budget`) son también ponderados.
 """
 
 import math
@@ -24,6 +27,7 @@ from typing import Any
 
 from app.services.llm import ChatMessage
 from app.services.rag import RAG_INSTRUCTIONS
+from app.services.text_weight import symbol_chars, weighted_length
 
 CHARS_PER_TOKEN = 3.5
 MESSAGE_OVERHEAD_TOKENS = 8
@@ -40,15 +44,17 @@ WINDOW_FULL_RATIO = 0.98
 
 @dataclass(frozen=True, slots=True)
 class TokenEstimator:
-    """Estima tokens a partir de los caracteres, con unos caracteres por token dados."""
+    """Estima tokens a partir de la longitud ponderada (#103), con unos caracteres por token
+    dados."""
 
     chars_per_token: float = CHARS_PER_TOKEN
 
     def chars_to_tokens(self, chars: int) -> int:
+        """Tokens de `chars` caracteres ponderados (o de texto corriente)."""
         return math.ceil(chars / self.chars_per_token)
 
     def estimate_tokens(self, text: str) -> int:
-        return self.chars_to_tokens(len(text))
+        return self.chars_to_tokens(weighted_length(text))
 
     def message_tokens(self, message: ChatMessage) -> int:
         return self.estimate_tokens(message.content) + MESSAGE_OVERHEAD_TOKENS
@@ -57,12 +63,12 @@ class TokenEstimator:
         return sum(self.message_tokens(message) for message in messages)
 
     def tokens_to_chars(self, tokens: int) -> int:
-        """Caracteres que caben en `tokens` (0 si no queda sitio)."""
+        """Caracteres ponderados que caben en `tokens` (0 si no queda sitio)."""
         return max(0, math.floor(tokens * self.chars_per_token))
 
     def documents_budget(self, limit: int, used_tokens: int) -> int:
-        """Caracteres que puede ocupar la documentación si el resto del prompt ocupa
-        `used_tokens` (incluye las instrucciones con las que se presenta)."""
+        """Caracteres ponderados que puede ocupar la documentación si el resto del prompt
+        ocupa `used_tokens` (incluye las instrucciones con las que se presenta)."""
         return self.tokens_to_chars(limit - used_tokens - self.estimate_tokens(RAG_INSTRUCTIONS))
 
     def fit_recent(
@@ -80,6 +86,15 @@ class TokenEstimator:
             used += cost
         kept.reverse()
         return kept, len(messages) - len(kept)
+
+
+def prompt_composition(messages: Sequence[ChatMessage]) -> tuple[int, int]:
+    """Caracteres del prompt y cuántos son dígitos o signos (para el registro de preguntas:
+    permiten comparar la estimación con otros pesos, #103)."""
+    return (
+        sum(len(message.content) for message in messages),
+        sum(symbol_chars(message.content) for message in messages),
+    )
 
 
 # Con los caracteres por token por defecto (los avisos de la configuración, `diagnose`).

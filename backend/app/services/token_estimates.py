@@ -10,6 +10,12 @@ Los caracteres por token reales de una pregunta son, aproximadamente, los usados
 estimado entre lo contado (el coste fijo por mensaje afecta a los dos recuentos por igual). La
 calibración toma un percentil bajo de esos valores, para que la estimación cubra la gran
 mayoría de los prompts.
+
+Desde #103 la estimación pondera los dígitos y signos (ver `text_weight.py`), y los caracteres
+por token reales de esas preguntas son de caracteres ponderados: algo más altos que los de las
+anteriores, sobre todo con contenido numérico. Mientras haya pocas preguntas nuevas se usan
+todas (las antiguas dan valores más bajos: la estimación es más conservadora, no más corta);
+con suficientes, solo las nuevas.
 """
 
 import asyncio
@@ -26,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.runtime_config import LlmConfig
 from app.db.models import QuestionLog
 from app.services.prompt_budget import CHARS_PER_TOKEN, TokenEstimator
+from app.services.text_weight import weighted_chars
 
 logger = logging.getLogger(__name__)
 
@@ -157,13 +164,15 @@ class Calibration:
 async def calibrate(session: AsyncSession, model: str, since: datetime) -> Calibration:
     """Caracteres por token con los que la estimación habría cubierto el 95 % de los prompts
     de `model` desde `since`. No cuenta los prompts que el servidor probablemente recortó (su
-    recuento no es el del prompt entero)."""
+    recuento no es el del prompt entero). Si hay suficientes preguntas estimadas con la
+    longitud ponderada (#103), solo usa esas."""
     rows = await session.execute(
         select(
             QuestionLog.prompt_tokens_estimated,
             QuestionLog.prompt_tokens,
             QuestionLog.prompt_chars_per_token,
             QuestionLog.prompt_trim,
+            QuestionLog.prompt_chars,
         ).where(
             QuestionLog.model == model,
             QuestionLog.asked_at >= since,
@@ -171,11 +180,18 @@ async def calibrate(session: AsyncSession, model: str, since: datetime) -> Calib
             QuestionLog.prompt_tokens > 0,
         )
     )
-    reals = sorted(
-        real_chars_per_token(estimated, counted, used)
-        for estimated, counted, used, trim in rows
-        if not (trim and trim.get("server"))
-    )
+    weighted: list[float] = []
+    reals: list[float] = []
+    for estimated, counted, used, trim, chars in rows:
+        if trim and trim.get("server"):
+            continue
+        real = real_chars_per_token(estimated, counted, used)
+        reals.append(real)
+        if chars is not None:
+            weighted.append(real)
+    if len(weighted) >= CALIBRATION_MIN_SAMPLES:
+        reals = weighted
+    reals.sort()
     if len(reals) < CALIBRATION_MIN_SAMPLES:
         return Calibration(CHARS_PER_TOKEN, len(reals), calibrated=False)
     value = min(CALIBRATION_MAX, max(CALIBRATION_MIN, quantile(reals, 1 - SAFE_QUANTILE)))
@@ -227,3 +243,74 @@ class TokenCalibration:
                 )
             self._cache[model] = (self._clock(), result)
             return result
+
+
+# --- Peso de los dígitos y signos (#103) ---------------------------------------------------
+
+# Pesos que compara `diagnose tokens` si no se indican otros.
+DEFAULT_WEIGHTS = (1.0, 1.5, 2.0, 2.5, 3.0)
+
+
+@dataclass(frozen=True, slots=True)
+class WeightFit:
+    """Cómo se ajustaría la estimación de un modelo con un peso de los dígitos y signos.
+
+    Con cada peso, los caracteres ponderados por token reales de cada prompt son su longitud
+    ponderada entre lo que contó el servidor. La calibración tomaría el percentil 5
+    (`chars_per_token`); cuanto más se aleje la mediana de él, más se sobreestima un prompt
+    típico para cubrir los numéricos (`waste`). El mejor peso es el de menos dispersión.
+    """
+
+    weight: float
+    samples: int
+    chars_per_token: float
+    median: float
+
+    @property
+    def waste(self) -> float:
+        """Parte de la ventana que se desaprovecha con un prompt típico (0-1)."""
+        return 1 - self.chars_per_token / self.median
+
+
+async def weight_fits(
+    session: AsyncSession, model: str, since: datetime, weights: Sequence[float]
+) -> list[WeightFit]:
+    """Ajuste con cada peso en las preguntas de `model` desde `since` con la composición del
+    prompt y recuento del servidor (vacío si no hay ninguna). No cuenta las que el servidor
+    probablemente recortó. Lo contado incluye el coste fijo de cada mensaje, que no depende
+    del peso: afecta a todos por igual."""
+    rows = await session.execute(
+        select(
+            QuestionLog.prompt_chars,
+            QuestionLog.prompt_symbol_chars,
+            QuestionLog.prompt_tokens,
+            QuestionLog.prompt_trim,
+        ).where(
+            QuestionLog.model == model,
+            QuestionLog.asked_at >= since,
+            QuestionLog.prompt_chars > 0,
+            QuestionLog.prompt_symbol_chars.is_not(None),
+            QuestionLog.prompt_tokens > 0,
+        )
+    )
+    samples = [
+        (chars, symbols, counted)
+        for chars, symbols, counted, trim in rows
+        if not (trim and trim.get("server"))
+    ]
+    if not samples:
+        return []
+    fits = []
+    for weight in weights:
+        values = sorted(
+            weighted_chars(chars, symbols, weight) / counted for chars, symbols, counted in samples
+        )
+        fits.append(
+            WeightFit(
+                weight=weight,
+                samples=len(values),
+                chars_per_token=quantile(values, 1 - SAFE_QUANTILE),
+                median=quantile(values, 0.5),
+            )
+        )
+    return fits

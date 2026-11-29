@@ -442,7 +442,8 @@ modelo **en el servidor**:
 
 De ella se reserva **«Reserva para la respuesta»** (`CHATBOT_LLM_RESPONSE_RESERVE_TOKENS`,
 1024). El tamaño del prompt se estima sin el tokenizador del modelo, a partir de los
-caracteres (ver [Caracteres por token](#caracteres-por-token) más abajo), y, si no cabe, se
+caracteres, con más peso para los dígitos y signos (ver [Caracteres por
+token](#caracteres-por-token) más abajo), y, si no cabe, se
 ajusta **antes** de enviarlo, en este orden:
 
 1. Si iba el **documento completo**, se envían sus fragmentos más parecidos.
@@ -481,7 +482,8 @@ con lo que contó el servidor en las preguntas de los últimos 30 días (`--days
 periodo), por modelo: la mediana y el percentil 95 de la relación real / estimado, cuántas
 preguntas superaron lo estimado y el límite actual, y cuántos caracteres por token cubrirían el
 95 % de los prompts. Si el percentil 95 pasa de 1, la estimación se queda corta en más del 5 %
-de los prompts y el servidor podría recortarlos. Termina con código 2 en ese caso.
+de los prompts y el servidor podría recortarlos. Termina con código 2 en ese caso. También
+compara distintos pesos de los dígitos y signos (ver más abajo).
 
 #### Caracteres por token
 
@@ -501,6 +503,23 @@ caracteres a tokens:
 
 Cada pregunta guarda los caracteres por token con los que se estimó, así que el informe y la
 calibración siguen siendo correctos aunque el valor cambie.
+
+Los caracteres se cuentan **según el contenido**: los dígitos y los signos (puntuación,
+símbolos) cuentan el doble que las letras y los espacios, porque los tokenizadores les dedican
+bastantes más tokens. Así, un texto numérico o tabular (las filas de una hoja de cálculo, una
+tabla de un PDF, URL o códigos como «NOR-013») se estima más alto que una prosa de la misma
+longitud, y la calibración no tiene que bajar los caracteres por token de todas las preguntas
+para cubrir esas. Los caracteres por token, fijos o calibrados, son los de un texto corriente.
+El máximo de contexto de *Recuperación* y «Documento completo hasta» siguen siendo caracteres
+sin ponderar; lo que se ajusta a la ventana del modelo, en cambio, cuenta la longitud ponderada.
+
+Cada pregunta guarda también los caracteres del prompt y cuántos son dígitos o signos. Con
+ellos, `app.diagnose tokens` compara, por modelo, cómo se ajustaría la estimación con
+distintos pesos de los dígitos y signos (`--pesos 1,1.5,2,2.5,3`, los de por defecto): los
+caracteres por token que cubrirían el 95 % de los prompts con cada uno y cuánto se
+sobreestimaría un prompt típico. El mejor peso es el de menos dispersión; si con tu modelo es
+claramente otro, abre una issue con el informe. Las preguntas anteriores no tienen esos datos:
+la calibración las usa mientras no haya 30 preguntas nuevas, y luego solo las nuevas.
 
 Para consultarla o, si una configuración deja la aplicación inservible, volver a los valores de
 `.env`:

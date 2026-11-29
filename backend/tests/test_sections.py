@@ -25,7 +25,7 @@ from app.services.ingestion.preprocess import (
     looks_like_toc,
     preprocessing_signature,
 )
-from app.services.rag import ContextSource, Retriever, build_system_prompt
+from app.services.rag import SOURCE_OVERHEAD_CHARS, ContextSource, Retriever, build_system_prompt
 from app.services.sections import (
     HeadingKey,
     SectionReference,
@@ -34,6 +34,7 @@ from app.services.sections import (
     heading_key,
     locate,
 )
+from app.services.text_weight import weighted_length
 from app.services.vectorstore import ChromaVectorStore, StoredChunk
 from tests.conftest import ScriptedLLM, parse_sse, set_config
 from tests.factories import MARKDOWN, make_pdf, pdf_bytes
@@ -334,14 +335,15 @@ async def test_cited_section_respects_the_budget(store: ChromaVectorStore) -> No
     query = "apartado 3.2"
     [*_, section] = [s for s in (await retriever.retrieve_within(query, ["d1"])).sources]
 
-    tight = await retriever.retrieve_within(query, ["d1"], max_chars=200)
+    first = "3.2 Bajas de usuarios\nLas bajas se tramitan en un plazo máximo de 24 horas."
+    # El presupuesto es de caracteres ponderados (#103): cifras y signos cuentan más.
+    budget = SOURCE_OVERHEAD_CHARS + weighted_length(first)
+    tight = await retriever.retrieve_within(query, ["d1"], max_chars=budget)
 
     # Solo cabe su primer fragmento, y nada más.
     [only] = tight.sources
     assert only.section == "apartado 3.2"
-    assert (
-        only.text == "3.2 Bajas de usuarios\nLas bajas se tramitan en un plazo máximo de 24 horas."
-    )
+    assert only.text == first
     assert section.section is None
     # Sin sitio ni para eso, se busca como siempre.
     none = await retriever.retrieve_within(query, ["d1"], max_chars=50)

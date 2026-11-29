@@ -34,6 +34,7 @@ from app.services.prompt_budget import (
     PromptTooLargeError,
     PromptTrim,
     TokenEstimator,
+    prompt_composition,
     server_trimmed,
     underestimated,
 )
@@ -322,6 +323,7 @@ class ChatService:
             # Antes de la respuesta, para que se vea mientras se genera (#95).
             yield sse_event("retrieval_failed", {"detail": RETRIEVAL_FAILED_MESSAGE})
         record.prompt_tokens_estimated = self._tokens.messages_tokens(prompt)
+        record.prompt_chars, record.prompt_symbol_chars = prompt_composition(prompt)
         record.prompt_trim = trim.payload
         usage = TokenUsage()
         parts: list[str] = []

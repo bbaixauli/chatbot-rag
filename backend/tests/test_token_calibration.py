@@ -198,3 +198,22 @@ async def test_chat_estimates_with_the_calibrated_value(
     await set_config(app, "llm", chars_per_token=4.0)
     await client.post("/api/v1/chat", json={"message": question})
     assert (await last_log(app)).prompt_chars_per_token == 4.0
+
+
+async def test_calibration_prefers_questions_estimated_by_content(app: FastAPI) -> None:
+    # Con la composición del prompt, se estimaron con la longitud ponderada (#103): sus
+    # caracteres por token son de caracteres ponderados, más altos que los de las antiguas.
+    weighted = [entry("m", 1000, 1000, prompt_chars=3000) for _ in range(CALIBRATION_MIN_SAMPLES)]
+    old = many("m", 1000, 1250)
+    await insert(app, *weighted[1:], *old)
+
+    # Aún pocas nuevas: se usan todas (más conservador).
+    mixed = await calibrated(app, "m")
+    assert mixed.samples == 2 * CALIBRATION_MIN_SAMPLES - 1
+    assert mixed.chars_per_token == pytest.approx(2.8)
+
+    # Con suficientes, solo las nuevas.
+    await insert(app, weighted[0])
+    result = await calibrated(app, "m")
+    assert result.samples == CALIBRATION_MIN_SAMPLES
+    assert result.chars_per_token == pytest.approx(CHARS_PER_TOKEN)

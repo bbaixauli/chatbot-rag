@@ -12,7 +12,7 @@ from app.db.models import QuestionLog
 from app.diagnose import main
 from app.main import create_app
 from app.services.prompt_budget import CHARS_PER_TOKEN
-from app.services.token_estimates import model_estimates, quantile
+from app.services.token_estimates import model_estimates, quantile, weight_fits
 
 NOW = datetime.now(UTC)
 
@@ -176,3 +176,75 @@ def test_cli_with_a_fixed_value(settings: Settings, capsys: pytest.CaptureFixtur
     output = capsys.readouterr().out
     assert "Caracteres por token: 3,00 (fijados en la configuración)" in output
     assert "Calibración automática" not in output
+
+
+# --- Peso de los dígitos y signos (#103) ---------------------------------------------------
+
+
+def composed(model: str, chars: int, symbols: int, **values: Any) -> QuestionLog:
+    """Pregunta con la composición del prompt y lo que contaría un tokenizador con 4 letras
+    por token y un token por cada dígito o signo: el peso exacto sería 4."""
+    counted = (chars - symbols) // 4 + symbols
+    return row(model, counted, counted, prompt_chars=chars, prompt_symbol_chars=symbols, **values)
+
+
+def three_composed() -> list[QuestionLog]:
+    return [composed("m", 1000, 0), composed("m", 1000, 200), composed("m", 1000, 500)]
+
+
+async def _fits(settings: Settings, model: str, weights: list[float]) -> Any:
+    application = create_app(settings)
+    async with (
+        application.router.lifespan_context(application),
+        application.state.sessionmaker() as session,
+    ):
+        return await weight_fits(session, model, NOW - timedelta(days=30), weights)
+
+
+def test_weight_fits(settings: Settings) -> None:
+    asyncio.run(
+        _insert(
+            settings,
+            *three_composed(),
+            # No cuentan: otro modelo, sin composición, sin recuento o recortadas.
+            composed("otro", 1000, 900),
+            row("m", 100, 900),
+            row("m", 100, None, prompt_chars=1000, prompt_symbol_chars=0),
+            composed("m", 1000, 900, prompt_trim={"server": True}),
+        )
+    )
+
+    plain, exact = asyncio.run(_fits(settings, "m", [1, 4]))
+
+    assert (exact.weight, exact.samples) == (4, 3)
+    assert exact.chars_per_token == pytest.approx(4)
+    assert exact.waste == pytest.approx(0)
+    # Sin ponderar: 4, 2,5 y 1,6 caracteres por token; para cubrir el 95 %, 1,69.
+    assert plain.chars_per_token == pytest.approx(1.69)
+    assert plain.median == pytest.approx(2.5)
+    assert plain.waste == pytest.approx(1 - 1.69 / 2.5)
+    assert asyncio.run(_fits(settings, "nadie", [1])) == []
+
+
+def test_cli_compares_weights(settings: Settings, capsys: pytest.CaptureFixture[str]) -> None:
+    asyncio.run(_insert(settings, *three_composed(), row("antiguo", 1000, 1000)))
+
+    main(["tokens", "--pesos", "1,4"], settings)
+
+    output = capsys.readouterr().out
+    assert "Peso de los dígitos y signos (3 preguntas con la composición del prompt):" in output
+    assert "1,00: 1,69 caracteres por token para cubrir el 95 % · mediana 2,50" in output
+    assert "4,00 (menos dispersión): 4,00 caracteres por token" in output
+    assert "desaprovecha el 0,00 %" in output
+    assert "tómalo como orientativo" in output
+    # Por defecto compara cinco pesos, con el actual marcado; sin composición, nada.
+    main(["tokens"], settings)
+    output = capsys.readouterr().out
+    assert "2,00 (actual)" in output
+    assert output.count("Peso de los dígitos y signos") == 1
+
+
+@pytest.mark.parametrize("weights", ["0.5", "1,x", ","])
+def test_cli_rejects_invalid_weights(settings: Settings, weights: str) -> None:
+    with pytest.raises(SystemExit):
+        main(["tokens", "--pesos", weights], settings)

@@ -15,6 +15,7 @@ from app.services.sections import (
     detect_references,
     locate,
 )
+from app.services.text_weight import weighted_length
 from app.services.vectorstore import SearchHit, StoredChunk, VectorStore
 
 logger = logging.getLogger(__name__)
@@ -135,27 +136,80 @@ def sources_chars(sources: Sequence[ContextSource]) -> int:
     return sum(len(source.text) + SOURCE_OVERHEAD_CHARS for source in sources)
 
 
+def sources_weighted_chars(sources: Sequence[ContextSource]) -> int:
+    """Como `sources_chars`, con la longitud ponderada (#103) de cada texto."""
+    return sum(weighted_length(source.text) + SOURCE_OVERHEAD_CHARS for source in sources)
+
+
+@dataclass(frozen=True, slots=True)
+class Cost:
+    """Lo que ocupan unas fuentes: caracteres y caracteres ponderados (#103)."""
+
+    chars: int = 0
+    weighted: int = 0
+
+    def __add__(self, other: "Cost") -> "Cost":
+        return Cost(self.chars + other.chars, self.weighted + other.weighted)
+
+
+@dataclass(frozen=True, slots=True)
+class Budget:
+    """Lo que pueden ocupar las fuentes en el prompt.
+
+    `chars` es el máximo de contexto de la configuración, en caracteres. Con la ventana del
+    modelo configurada (#73), `weighted` es lo que queda en ella, en caracteres ponderados
+    (#103, ver `prompt_budget.documents_budget`), y cada fuente cuenta además su encabezado
+    (`overhead`). Así lo que se elige aquí cabe en la estimación del chat aunque las fuentes
+    sean numéricas o tabulares.
+    """
+
+    chars: int
+    weighted: int | None = None
+    overhead: int = 0
+
+    @classmethod
+    def of(cls, rag: RagConfig, max_chars: int | None) -> "Budget":
+        if max_chars is None:
+            return cls(rag.max_context_chars)
+        return cls(rag.max_context_chars, max_chars, SOURCE_OVERHEAD_CHARS)
+
+    def cost(self, text: str) -> Cost:
+        """Lo que ocupa un texto, sin el encabezado de su fuente."""
+        weighted = weighted_length(text) if self.weighted is not None else len(text)
+        return Cost(len(text), weighted)
+
+    @property
+    def header(self) -> Cost:
+        """Lo que ocupa el encabezado de una fuente."""
+        return Cost(self.overhead, self.overhead)
+
+    def fits(self, cost: Cost) -> bool:
+        return cost.chars <= self.chars and (
+            self.weighted is None or cost.weighted <= self.weighted
+        )
+
+
 def _select(
     hits: Sequence[SearchHit],
     min_score: float,
-    max_chars: int,
-    overhead: int,
+    budget: Budget,
+    used: Cost,
     *,
     force_first: bool,
-) -> tuple[list[SearchHit], int]:
-    """Los fragmentos (ya ordenados) por encima del umbral que caben en `max_chars`.
+) -> tuple[list[SearchHit], Cost]:
+    """Los fragmentos (ya ordenados) por encima del umbral que caben en `budget` además de
+    lo ya usado (`used`), y lo que se ha usado en total.
 
     Sin presupuesto (`force_first`), el primero se usa aunque supere el máximo de contexto.
     """
     selected: list[SearchHit] = []
-    used = 0
     for hit in hits:
         if hit.score < min_score:
             break
-        cost = len(hit.text) + overhead
-        if used + cost > max_chars and (selected or not force_first):
+        total = used + budget.header + budget.cost(hit.text)
+        if not budget.fits(total) and (selected or not force_first):
             break
-        used += cost
+        used = total
         selected.append(hit)
     return selected, used
 
@@ -247,7 +301,7 @@ class Retriever:
                 logger.warning("No se pudo leer el documento completo", exc_info=True)
                 full = None
             if full:
-                needed = sources_chars(full) + len(FULL_DOCUMENT_NOTE)
+                needed = sources_weighted_chars(full) + weighted_length(FULL_DOCUMENT_NOTE)
                 if max_chars is None or needed <= max_chars:
                     return Retrieval(full)
                 skipped = True
@@ -274,23 +328,27 @@ class Retriever:
             failed = True
             hits = []
 
-        cap = rag.max_context_chars if max_chars is None else min(rag.max_context_chars, max_chars)
-        overhead = 0 if max_chars is None else SOURCE_OVERHEAD_CHARS
-        sections, used = _fit_sections(located, cap, overhead, force_first=max_chars is None)
+        budget = Budget.of(rag, max_chars)
+        sections, used = _fit_sections(located, budget, force_first=max_chars is None)
         taken = {(hit.document_id, hit.chunk_index) for _, chunks in sections for hit in chunks}
         ranked = [
             hit
             for hit in rank_hits(hits, rag.toc_score_factor)
             if (hit.document_id, hit.chunk_index) not in taken
         ][: rag.top_k]
+        # Los que se habrían usado sin la ventana del modelo, para contar los que no caben.
         unlimited, _ = _select(
-            ranked, min_score, rag.max_context_chars - used, 0, force_first=not sections
-        )
-        selected, similar = _select(
             ranked,
             min_score,
-            cap - used,
-            overhead,
+            Budget(rag.max_context_chars),
+            Cost(used.chars, used.chars),
+            force_first=not sections,
+        )
+        selected, used = _select(
+            ranked,
+            min_score,
+            budget,
+            used,
             force_first=max_chars is None and not sections,
         )
         located_sources = [
@@ -300,9 +358,7 @@ class Retriever:
         similar_sources: list[ContextSource] = []
         if rag.neighbor_chunks and selected:
             try:
-                similar_sources = await self._with_neighbors(
-                    selected, rag, used + similar, cap, taken
-                )
+                similar_sources = await self._with_neighbors(selected, rag, used, budget, taken)
             except Exception:
                 logger.warning("No se pudieron añadir los fragmentos vecinos", exc_info=True)
         if not similar_sources:
@@ -337,8 +393,8 @@ class Retriever:
         self,
         selected: list[SearchHit],
         rag: RagConfig,
-        used: int,
-        max_chars: int,
+        used: Cost,
+        budget: Budget,
         exclude: set[tuple[str, int]] | None = None,
     ) -> list[ContextSource]:
         """Añade a cada fragmento sus vecinos (primero los más cercanos y de los fragmentos
@@ -374,9 +430,11 @@ class Retriever:
                         continue
                     if (hit.document_id, index) in exclude:
                         continue
-                    if used + len(neighbor.text) > max_chars:
+                    # Se une al pasaje del fragmento: no lleva encabezado propio.
+                    total = used + budget.cost(neighbor.text)
+                    if not budget.fits(total):
                         continue
-                    used += len(neighbor.text)
+                    used = total
                     chunks[index] = neighbor
 
         # Un pasaje por tramo de fragmentos contiguos, en el orden de su mejor fragmento.
@@ -433,22 +491,21 @@ async def full_document_sources(
 
 def _fit_sections(
     located: Sequence[tuple[str, LocatedSection]],
-    max_chars: int,
-    overhead: int,
+    budget: Budget,
     *,
     force_first: bool,
-) -> tuple[list[tuple[str, list[SearchHit]]], int]:
-    """Los apartados localizados que caben en `max_chars`: de cada uno, los fragmentos desde
-    su principio que quepan. Sin presupuesto (`force_first`), el primer fragmento del primero
-    se usa aunque supere el máximo de contexto."""
+) -> tuple[list[tuple[str, list[SearchHit]]], Cost]:
+    """Los apartados localizados que caben en `budget`: de cada uno, los fragmentos desde su
+    principio que quepan. Sin presupuesto (`force_first`), el primer fragmento del primero se
+    usa aunque supere el máximo de contexto."""
     fitted: list[tuple[str, list[SearchHit]]] = []
-    used = 0
+    used = Cost()
     for document_id, section in located:
         chunks: list[SearchHit] = []
-        cost = overhead
+        cost = budget.header
         for chunk in section.chunks:
-            size = len(chunk.text)
-            if used + cost + size > max_chars and (chunks or fitted or not force_first):
+            size = budget.cost(chunk.text)
+            if not budget.fits(used + cost + size) and (chunks or fitted or not force_first):
                 break
             cost += size
             chunks.append(
