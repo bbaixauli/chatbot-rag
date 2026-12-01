@@ -39,6 +39,7 @@ from app.core.runtime_config import RuntimeConfig, StaticConfig
 from app.db.models import Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
 from app.services.backends import build_vector_store, close_vector_store
+from app.services.category_names import detect_categories, named_categories
 from app.services.document_names import detect_documents
 from app.services.documents import document_file_path
 from app.services.embeddings import EmbeddingError, Embeddings, build_embeddings
@@ -64,7 +65,7 @@ from app.services.rag import (
     rank_hits,
 )
 from app.services.runtime_config import load_runtime_config
-from app.services.scope import indexed_documents
+from app.services.scope import ScopeCategory, detected_scope, indexed_documents
 from app.services.sections import document_headings
 from app.services.text_weight import SYMBOL_WEIGHT
 from app.services.token_estimates import (
@@ -831,6 +832,41 @@ async def run_tokens(args: argparse.Namespace, settings: Settings, out: TextIO) 
     return 2 if any(estimate.safe is False for estimate in estimates) else 0
 
 
+async def _detected_scope(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    config: RuntimeConfig,
+    question: str,
+    out: TextIO,
+) -> list[str] | None:
+    """Documentos en que buscaría el chat por los documentos (#58) y categorías (#94) que
+    nombra la pregunta, si cada detección está activada; `None` si no se limita."""
+    rag = config.rag
+    async with sessionmaker() as session:
+        documents = (
+            detect_documents([question], await indexed_documents(session))
+            if rag.detect_document_names
+            else []
+        )
+        categories = (
+            detect_categories([question], await named_categories(session))
+            if rag.detect_category_names
+            else []
+        )
+        scope = await detected_scope(
+            session, documents, [ScopeCategory(c.id, c.name) for c in categories]
+        )
+    if scope.documents:
+        names = ", ".join(document.filename for document in scope.documents)
+        print(f"Documentos nombrados en la pregunta: {names}", file=out)
+    if scope.categories:
+        names = ", ".join(category.name for category in scope.categories)
+        print(f"Categorías nombradas en la pregunta: {names}", file=out)
+    if not scope.document_ids:
+        return None
+    print(f"Se buscaría solo en {len(scope.document_ids)} documentos.\n", file=out)
+    return scope.document_ids
+
+
 async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
     if args.command == "tokens":
         return await run_tokens(args, settings, out)
@@ -854,14 +890,12 @@ async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
             if scope:
                 names = ", ".join(document.filename for document in scope)
                 print(f"Búsqueda limitada a: {names}\n", file=out)
-            elif config.rag.enabled and config.rag.detect_document_names:
-                # Como el chat: si la pregunta nombra documentos, se busca solo en ellos.
-                async with build_sessionmaker(engine)() as session:
-                    detected = detect_documents([args.question], await indexed_documents(session))
-                if detected:
-                    names = ", ".join(document.filename for document in detected)
-                    print(f"Documentos nombrados en la pregunta: {names}\n", file=out)
-                    scope_ids = [document.id for document in detected]
+            elif config.rag.enabled:
+                # Como el chat: si la pregunta nombra documentos o categorías, se busca solo
+                # en ellos.
+                scope_ids = await _detected_scope(
+                    build_sessionmaker(engine), config, args.question, out
+                )
             limit = config.rag.full_document_max_chars
             if scope_ids and len(scope_ids) == 1 and limit:
                 parts = await full_document_sources(store, scope_ids[0], limit)

@@ -278,6 +278,7 @@ export const t = {
           condense_history_messages: 'Mensajes previos para reformular',
           toc_score_factor: 'Peso de los fragmentos de índice (0-1)',
           detect_document_names: 'Buscar solo en los documentos que nombre la pregunta',
+          detect_category_names: 'Buscar solo en las categorías que nombre la pregunta',
           scoped_min_score: 'Puntuación mínima al buscar en documentos concretos (0-1)',
           locate_sections: 'Añadir el apartado que cite la pregunta',
           on_retrieval_failure: 'Si no se puede consultar la documentación',
@@ -295,6 +296,8 @@ export const t = {
             'Multiplica su puntuación para que no desplacen al contenido; 1 = sin cambios.',
           detect_document_names:
             'Por su código («NOR-013») o su título completo. El chat indica en qué documentos busca.',
+          detect_category_names:
+            'Por su nombre u otros nombres (Documentos → Categorías). Los nombres de una palabra («Calidad») solo tras «categoría», «área de», «normativa de», «documentos de»… Si nombra documentos y categorías, se busca en todos.',
           scoped_min_score:
             'Cuando se limita la búsqueda a unos documentos; con 0 basta con el top-k.',
           locate_sections:
@@ -547,13 +550,17 @@ export const t = {
   categories: {
     title: 'Categorías',
     description:
-      'Agrupan los documentos. Al renombrar o eliminar una categoría, sus documentos quedan desactualizados hasta que se reindexen.',
+      'Agrupan los documentos. Al renombrar o eliminar una categoría, sus documentos quedan desactualizados hasta que se reindexen. Los otros nombres («RRHH» para «Recursos humanos») sirven para reconocerla cuando una pregunta la nombra.',
     newName: 'Nueva categoría',
     add: 'Añadir',
     empty: 'Todavía no hay categorías.',
     documents: (n: number) => (n === 1 ? '1 documento' : `${n} documentos`),
-    rename: (name: string) => `Renombrar la categoría «${name}»`,
-    renameShort: 'Renombrar',
+    edit: (name: string) => `Editar la categoría «${name}»`,
+    editShort: 'Editar',
+    name: (name: string) => `Nombre de la categoría «${name}»`,
+    aliases: (name: string) => `Otros nombres de la categoría «${name}»`,
+    aliasesHint: 'Separados por comas (por ejemplo, RRHH, RR. HH.).',
+    aliasesList: (aliases: string[]) => `también: ${aliases.join(', ')}`,
     delete: (name: string) => `Eliminar la categoría «${name}»`,
     deleteShort: 'Eliminar',
     confirmDelete: (name: string) =>

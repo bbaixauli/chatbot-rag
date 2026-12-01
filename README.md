@@ -251,6 +251,16 @@ se limita a él solo para esa pregunta y sus preguntas de seguimiento (se recono
 pregunta reformulada). Si se nombran más de 5 documentos, no se limita. Se puede desactivar en
 la configuración de recuperación.
 
+Opcionalmente (*Recuperación → Buscar solo en las categorías que nombre la pregunta*,
+desactivado por defecto), también se reconocen las **categorías nombradas**: «¿qué dice la
+normativa de Recursos humanos sobre las vacaciones?» busca solo en los documentos de esa
+categoría, igual que si se hubiera elegido en «Buscar en». Cada categoría puede tener **otros
+nombres** («RRHH», «RR. HH.»), que se editan en *Administración → Documentos → Categorías*. Los
+nombres de una sola palabra («Calidad») o genéricos («General») solo se reconocen tras
+«categoría», «área de», «normativa de», «documentos de»…, para no confundirlos con palabras
+corrientes. Si la pregunta nombra categorías y documentos, se busca en todos ellos; lo elegido
+en el chat tiene prioridad.
+
 Opcionalmente, a cada fragmento recuperado se le pueden añadir los **fragmentos vecinos** del
 mismo documento (hasta 3 antes y después, dentro del máximo de contexto), unidos en un pasaje
 sin repetir el solapamiento: útil cuando la respuesta queda partida entre fragmentos.

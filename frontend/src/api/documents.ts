@@ -38,6 +38,8 @@ export interface Category {
   name: string
   /** Documentos de la categoría. */
   documents: number
+  /** Otros nombres con los que se reconoce en una pregunta (#94). */
+  aliases?: string[]
 }
 
 export interface UploadOptions {
@@ -140,10 +142,10 @@ export const listCategories = () => apiGet<Category[]>('/admin/categories')
 export const createCategory = (name: string) =>
   apiRequest<Category>('/admin/categories', { method: 'POST', body: JSON.stringify({ name }) })
 
-export const renameCategory = (id: number, name: string) =>
+export const renameCategory = (id: number, name: string, aliases?: string[]) =>
   apiRequest<Category>(`/admin/categories/${id}`, {
     method: 'PATCH',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(aliases === undefined ? { name } : { name, aliases }),
   })
 
 export const deleteCategory = (id: number) =>

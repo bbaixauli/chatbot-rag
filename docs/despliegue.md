@@ -365,6 +365,32 @@ Si se nombran más de 5 documentos no se limita. Los documentos elegidos en el c
 prioridad. `app.diagnose query` aplica la misma detección e indica qué documentos ha
 reconocido.
 
+Con **«Buscar solo en las categorías que nombre la pregunta»**
+(`CHATBOT_RAG_DETECT_CATEGORY_NAMES`, **desactivado** por defecto), la búsqueda se limita
+también a los documentos indexados de las categorías que la pregunta nombra, sin tener en
+cuenta mayúsculas, acentos ni signos y solo con palabras completas:
+
+- los **nombres de varias palabras** («Recursos humanos») se reconocen en cualquier parte de
+  la pregunta;
+- los **nombres de una palabra** («Calidad», «Personal») y los **genéricos** («General»,
+  «Otros documentos») son palabras corrientes, así que solo se reconocen tras una palabra
+  introductoria: «categoría Calidad», «la categoría de calidad», «el área de Personal», «la
+  normativa de calidad», «los documentos del área de calidad»;
+- los **otros nombres** de la categoría (*Administración → Documentos → Categorías → Editar*,
+  separados por comas: «RRHH, RR. HH.») se reconocen en cualquier parte, porque los elige el
+  administrador para eso. No pueden coincidir con el nombre ni con otro nombre de otra
+  categoría, y cambiarlos no obliga a reindexar.
+
+Si la pregunta nombra categorías y documentos, se busca en la unión de todos; una categoría sin
+documentos indexados no limita la búsqueda; con más de 3 categorías, la pregunta es ambigua y
+no se limita. Lo elegido en el chat tiene prioridad. La respuesta indica «Buscado solo en:
+Recursos humanos (nombrado en la pregunta)», y la auditoría y su exportación, la categoría.
+`app.diagnose query` también indica las categorías reconocidas.
+
+Antes de activarlo, conviene revisar los nombres de las categorías: si alguno de varias
+palabras es una expresión habitual en las preguntas, limitaría la búsqueda cuando la pregunta
+la usa en otro sentido.
+
 #### Fragmentos vecinos
 
 Si la respuesta queda partida entre dos fragmentos (una tabla que sigue en la página siguiente,

@@ -63,10 +63,6 @@ class Scope:
     # Documentos efectivos: los sueltos y los indexados de las categorías, sin repetir.
     document_ids: list[str] = field(default_factory=list)
 
-    @classmethod
-    def of_documents(cls, documents: Sequence[ScopeDocument]) -> "Scope":
-        return cls(list(documents), [], [document.id for document in documents])
-
     def payload(self, source: str) -> dict[str, Any]:
         """El evento `scope` (también se guarda en el mensaje)."""
         return {
@@ -84,6 +80,22 @@ async def indexed_documents(session: AsyncSession) -> list[ScopeDocument]:
         )
     )
     return [ScopeDocument(*row) for row in rows.all()]
+
+
+async def detected_scope(
+    session: AsyncSession, documents: Sequence[ScopeDocument], categories: Sequence[ScopeCategory]
+) -> Scope:
+    """Limitación a los documentos y categorías nombrados en la pregunta (#58, #94): la unión
+    de los documentos y los indexados de las categorías. Las categorías sin documentos
+    indexados no limitan la búsqueda ni aparecen en ella."""
+    ids = [document.id for document in documents]
+    with_documents = []
+    for category in categories:
+        found = await category_documents(session, [category.id])
+        if found:
+            with_documents.append(category)
+            ids += found
+    return Scope(list(documents), with_documents, list(dict.fromkeys(ids)))
 
 
 async def _existing(session: AsyncSession, ids: Sequence[str]) -> dict[str, ScopeDocument]:

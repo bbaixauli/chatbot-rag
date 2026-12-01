@@ -245,8 +245,9 @@ describe('DocumentsPage', () => {
     expect(names()).toEqual(['b.md'])
   })
 
-  it('crea, renombra y elimina categorías', async () => {
+  it('crea, edita (nombre y otros nombres) y elimina categorías', async () => {
     const state = { categories: [rrhh] }
+    const patched: unknown[] = []
     documentsApi([], {
       'GET /admin/categories': () => jsonResponse(state.categories),
       'POST /admin/categories': (init) => {
@@ -257,10 +258,10 @@ describe('DocumentsPage', () => {
         state.categories = [...state.categories, { id: 3, name, documents: 0 }]
         return jsonResponse(state.categories.at(-1), 201)
       },
-      'PATCH /admin/categories/1': () => {
-        state.categories = state.categories.map((c) =>
-          c.id === 1 ? { ...c, name: 'Personas' } : c,
-        )
+      'PATCH /admin/categories/1': (init) => {
+        const { name, aliases } = JSON.parse(init!.body as string)
+        patched.push({ name, aliases })
+        state.categories = state.categories.map((c) => (c.id === 1 ? { ...c, name, aliases } : c))
         return jsonResponse(state.categories[0])
       },
       'DELETE /admin/categories/3': () => {
@@ -287,14 +288,19 @@ describe('DocumentsPage', () => {
     expect(screen.queryByRole('alert')).toBeNull()
 
     await userEvent.click(
-      screen.getByRole('button', { name: 'Renombrar la categoría «Recursos humanos»' }),
+      screen.getByRole('button', { name: 'Editar la categoría «Recursos humanos»' }),
     )
     const rename = screen.getByRole('textbox', {
-      name: 'Renombrar la categoría «Recursos humanos»',
+      name: 'Nombre de la categoría «Recursos humanos»',
     })
     await userEvent.clear(rename)
-    await userEvent.type(rename, 'Personas{Enter}')
-    await waitFor(() => expect(list).toHaveTextContent('Personas'))
+    await userEvent.type(rename, 'Personas')
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Otros nombres de la categoría «Recursos humanos»' }),
+      ' RRHH, , RR. HH. {Enter}',
+    )
+    await waitFor(() => expect(list).toHaveTextContent('Personas(también: RRHH, RR. HH.)'))
+    expect(patched).toEqual([{ name: 'Personas', aliases: ['RRHH', 'RR. HH.'] }])
 
     await userEvent.click(screen.getByRole('button', { name: 'Eliminar la categoría «Calidad»' }))
     await waitFor(() => expect(list).not.toHaveTextContent('Calidad'))

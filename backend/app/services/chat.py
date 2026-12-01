@@ -24,6 +24,7 @@ from app.db.models import (
     ScopeSource,
     utcnow,
 )
+from app.services.category_names import NamedCategory, detect_categories, named_categories
 from app.services.condense import build_condense_messages, condense_question
 from app.services.conversations import ConversationRepository, make_title
 from app.services.dashboard import QuestionRecord, record_question
@@ -48,7 +49,9 @@ from app.services.rag import (
 )
 from app.services.scope import (
     Scope,
+    ScopeCategory,
     ScopeDocument,
+    detected_scope,
     document_refs,
     indexed_documents,
     resolve_scope,
@@ -313,11 +316,11 @@ class ChatService:
             query = await self._search_query(prepared)
             record.search_query = query
             # La limitación elegida en el chat tiene prioridad; si no hay, se busca en los
-            # documentos que nombre la pregunta (o su reformulación, en las de seguimiento).
-            # Una categoría sin documentos indexados no limita la búsqueda.
+            # documentos y categorías que nombre la pregunta (o su reformulación, en las de
+            # seguimiento). Una categoría sin documentos indexados no limita la búsqueda.
             scope, origin = prepared.scope, ScopeSource.SELECTOR
             if not scope.document_ids:
-                scope = Scope.of_documents(await self._detect_scope(prepared.question, query))
+                scope = await self._detect_scope(prepared.question, query)
                 origin = ScopeSource.DETECTED
             scope_ids = scope.document_ids
             if scope_ids:
@@ -675,14 +678,23 @@ class ChatService:
                 extra=extra,
             )
 
-    async def _detect_scope(self, question: str, query: str) -> list[ScopeDocument]:
-        """Documentos que nombra la pregunta, si la detección está activada."""
+    async def _detect_scope(self, question: str, query: str) -> Scope:
+        """Documentos (#58) y categorías (#94) que nombra la pregunta, si cada detección está
+        activada: la búsqueda se limita a la unión de ambos."""
         rag = self._config.rag
-        if not rag.enabled or not rag.detect_document_names:
-            return []
+        texts = [question, query]
+        documents: list[ScopeDocument] = []
+        categories: list[NamedCategory] = []
+        if not rag.enabled or not (rag.detect_document_names or rag.detect_category_names):
+            return Scope()
         async with self._sessionmaker() as session:
-            documents = await indexed_documents(session)
-        return detect_documents([question, query], documents)
+            if rag.detect_document_names:
+                documents = detect_documents(texts, await indexed_documents(session))
+            if rag.detect_category_names:
+                categories = detect_categories(texts, await named_categories(session))
+            return await detected_scope(
+                session, documents, [ScopeCategory(c.id, c.name) for c in categories]
+            )
 
     async def _search_query(self, prepared: PreparedChat) -> str:
         """Consulta para la búsqueda: la pregunta, reformulada si hay historial."""
