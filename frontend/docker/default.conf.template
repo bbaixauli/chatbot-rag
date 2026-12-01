@@ -36,6 +36,15 @@ server {
         try_files $uri =404;
     }
 
+    # Widget para otras webs (#31). Su nombre no cambia (lo incluyen otras webs): se
+    # revalida en cada carga (ETag). Se carga desde otro origen con <script>.
+    location /widget/ {
+        add_header Cache-Control "no-cache";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Cross-Origin-Resource-Policy "cross-origin" always;
+        try_files $uri =404;
+    }
+
     location / {
         add_header Cache-Control "no-cache";
         add_header X-Content-Type-Options "nosniff" always;

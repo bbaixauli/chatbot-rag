@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { sseResponse } from '../test/utils'
 import { ApiError } from './client'
-import { readSSE, streamChat } from './chat'
+import { streamChat } from './chat'
+import { readSSE } from './sse'
 
 function streamOf(...parts: string[]) {
   const encoder = new TextEncoder()

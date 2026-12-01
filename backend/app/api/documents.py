@@ -399,6 +399,11 @@ async def list_indexed_documents(db: DbSession, _: CurrentUserDep) -> list[Publi
 async def view_document(document_id: str, service: DocumentsDep, _: CurrentUserDep) -> FileResponse:
     """Muestra el original en el navegador (los PDF admiten `#page=N`); los de Office y
     OpenDocument se descargan."""
+    return await document_file_response(service, document_id)
+
+
+async def document_file_response(service: DocumentService, document_id: str) -> FileResponse:
+    """Respuesta con el original de un documento (también la usan los enlaces del widget)."""
     document = await _get_or_404(service, document_id)
     path = service.file_path(document)
     if not path.is_file():

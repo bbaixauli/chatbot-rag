@@ -420,6 +420,12 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 | PATCH/DELETE | `/api/v1/admin/categories/{id}` | Renombrar / eliminar (sus documentos quedan sin categoría) (admin) |
 | GET | `/api/v1/documents` | Documentos indexados (id, título, fichero, tipo y categoría con su id), para limitar la búsqueda del chat |
 | GET | `/api/v1/documents/{id}/file` | Ver el original desde una referencia del chat (PDF en línea, Markdown como texto, HTML en sandbox; Office y OpenDocument se descargan) |
+| GET | `/api/v1/widget/config` | Widget: textos, colores, icono, mensaje inicial y preguntas sugeridas (solo desde un origen permitido) |
+| POST | `/api/v1/widget/session` | Widget: token de una sesión anónima nueva, ligado al origen |
+| POST | `/api/v1/widget/chat` | Widget: como `/chat` (SSE) con `Authorization: Bearer <token>`; las fuentes llevan `file_url` firmado |
+| GET | `/api/v1/widget/icon`, `/api/v1/widget/documents/{id}/file?t=` | Widget: icono / original de una fuente con enlace firmado |
+| GET/PUT | `/api/v1/admin/widget` | Widget: activar, orígenes permitidos, título, texto del botón y posición; indica si está disponible y por qué no (admin) |
+| PUT/DELETE | `/api/v1/admin/widget/icon` | Subir o quitar el icono del widget (admin) |
 
 ## Calidad y tests
 
