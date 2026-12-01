@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BASE, config, json, mockFetch } from '../test/helpers'
-import { chatbotBase, start } from './main'
+import { chatbotBase, start, stop } from './main'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -35,5 +35,26 @@ describe('start', () => {
     expect(document.querySelector('[data-chatbot-widget]')).toBeNull()
     expect(info).toHaveBeenCalled()
     expect(window.__chatbotWidget).toBeUndefined()
+  })
+})
+
+describe('stop', () => {
+  it('quita el widget y permite volver a mostrarlo', async () => {
+    mockFetch({ 'GET /config': () => json(config()) })
+    await start(BASE)
+    stop()
+    expect(document.querySelector('[data-chatbot-widget]')).toBeNull()
+    expect(window.__chatbotWidget).toBeUndefined()
+    expect(await start(BASE)).not.toBeNull()
+  })
+})
+
+describe('stop durante la carga', () => {
+  it('no muestra el widget si se quita antes de tener la configuración', async () => {
+    mockFetch({ 'GET /config': () => json(config()) })
+    const pending = start(BASE)
+    stop()
+    expect(await pending).toBeNull()
+    expect(document.querySelector('[data-chatbot-widget]')).toBeNull()
   })
 })
