@@ -18,7 +18,7 @@ function errorMessage(error: unknown): string {
 export function CategoryManager({ categories, onChanged }: Props) {
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
-  const [editing, setEditing] = useState<{ id: number; name: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: number; name: string; aliases: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const done = async () => {
@@ -35,7 +35,8 @@ export function CategoryManager({ categories, onChanged }: Props) {
     onError: (e) => setError(errorMessage(e)),
   })
   const rename = useMutation({
-    mutationFn: ({ id, name }: { id: number; name: string }) => renameCategory(id, name),
+    mutationFn: ({ id, name, aliases }: { id: number; name: string; aliases: string[] }) =>
+      renameCategory(id, name, aliases),
     onSuccess: async () => {
       setEditing(null)
       await done()
@@ -55,7 +56,16 @@ export function CategoryManager({ categories, onChanged }: Props) {
 
   function onRename(event: FormEvent) {
     event.preventDefault()
-    if (editing && editing.name.trim()) rename.mutate({ ...editing, name: editing.name.trim() })
+    if (editing && editing.name.trim()) {
+      rename.mutate({
+        id: editing.id,
+        name: editing.name.trim(),
+        aliases: editing.aliases
+          .split(',')
+          .map((alias) => alias.trim())
+          .filter(Boolean),
+      })
+    }
   }
 
   return (
@@ -96,9 +106,9 @@ export function CategoryManager({ categories, onChanged }: Props) {
           {categories.map((category) =>
             editing?.id === category.id ? (
               <li key={category.id}>
-                <form onSubmit={onRename} className="flex flex-wrap items-center gap-2">
+                <form onSubmit={onRename} className="flex flex-wrap items-end gap-2">
                   <input
-                    aria-label={t.categories.rename(category.name)}
+                    aria-label={t.categories.name(category.name)}
                     value={editing.name}
                     maxLength={100}
                     autoFocus
@@ -108,6 +118,20 @@ export function CategoryManager({ categories, onChanged }: Props) {
                     }}
                     className="campo"
                   />
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-texto-secundario">
+                      {t.categories.aliasesHint}
+                    </span>
+                    <input
+                      aria-label={t.categories.aliases(category.name)}
+                      value={editing.aliases}
+                      onChange={(e) => setEditing({ ...editing, aliases: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setEditing(null)
+                      }}
+                      className="campo"
+                    />
+                  </label>
                   <button
                     type="submit"
                     disabled={!editing.name.trim() || rename.isPending}
@@ -127,19 +151,28 @@ export function CategoryManager({ categories, onChanged }: Props) {
             ) : (
               <li key={category.id} className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{category.name}</span>
+                {!!category.aliases?.length && (
+                  <span className="text-texto-secundario">
+                    ({t.categories.aliasesList(category.aliases)})
+                  </span>
+                )}
                 <span className="text-texto-secundario">
                   {t.categories.documents(category.documents)}
                 </span>
                 <button
                   type="button"
-                  aria-label={t.categories.rename(category.name)}
+                  aria-label={t.categories.edit(category.name)}
                   onClick={() => {
                     setError(null)
-                    setEditing({ id: category.id, name: category.name })
+                    setEditing({
+                      id: category.id,
+                      name: category.name,
+                      aliases: (category.aliases ?? []).join(', '),
+                    })
                   }}
                   className="btn btn-terciario"
                 >
-                  {t.categories.renameShort}
+                  {t.categories.editShort}
                 </button>
                 <button
                   type="button"

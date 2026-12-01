@@ -220,6 +220,9 @@ class Settings(BaseSettings):
     # Si la pregunta nombra un documento (por su código, p. ej. «NOR-013», o su título), la
     # búsqueda se limita a él (#58).
     rag_detect_document_names: bool = True
+    # Limita la búsqueda a las categorías que nombre la pregunta (#94). Desactivado por
+    # defecto: los nombres de categoría pueden ser palabras corrientes.
+    rag_detect_category_names: bool = False
     # Fragmentos anteriores y posteriores que se añaden a cada fragmento recuperado (0 = no
     # se añaden). Los contiguos se unen en un pasaje; siempre dentro de rag_max_context_chars.
     rag_neighbor_chunks: int = Field(default=0, ge=0, le=3)

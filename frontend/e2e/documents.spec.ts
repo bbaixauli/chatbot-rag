@@ -246,6 +246,41 @@ test('limita la búsqueda del chat a una categoría', async ({ page }) => {
   )
 })
 
+test('limita la búsqueda a la categoría que nombra la pregunta (#94)', async ({
+  page,
+  request,
+}) => {
+  await apiLogin(request)
+  const detection = (on: boolean) =>
+    request.put('/api/v1/admin/config/rag', { data: { detect_category_names: on } })
+  expect((await detection(true)).ok()).toBe(true)
+  try {
+    await openDocuments(page)
+    const categories = page.getByRole('region', { name: 'Categorías' })
+    await categories.getByRole('button', { name: 'Editar la categoría «Recursos humanos»' }).click()
+    await categories
+      .getByRole('textbox', { name: 'Otros nombres de la categoría «Recursos humanos»' })
+      .fill('RRHH')
+    await categories.getByRole('button', { name: 'Guardar' }).click()
+    await expect(categories.getByRole('list', { name: 'Categorías' })).toContainText(
+      'también: RRHH',
+    )
+
+    // Conversación nueva, sin nada elegido en «Buscar en».
+    await page.goto('/')
+    await ask(page, '¿Cuál es el horario de oficina según RRHH?')
+    const answer = answers(page).last()
+    await expect(answer).toContainText(
+      'Buscado solo en: Recursos humanos (nombrado en la pregunta)',
+    )
+    await expect(
+      answer.getByRole('link', { name: 'Abrir fuente: [1] Manual del empleado · pág. 2' }),
+    ).toBeVisible()
+  } finally {
+    await detection(false)
+  }
+})
+
 test('indexa Word y Excel y cita el apartado del documento de Word', async ({ page }) => {
   await openDocuments(page)
 

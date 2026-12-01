@@ -89,13 +89,13 @@ async def test_create_rename_list_and_delete_categories(app: FastAPI, admin: Asy
 
     listed = (await admin.get(CATEGORIES)).json()
     assert listed == [
-        {"id": listed[0]["id"], "name": "Calidad", "documents": 0},
-        {"id": rrhh, "name": "Recursos humanos", "documents": 1},
+        {"id": listed[0]["id"], "name": "Calidad", "documents": 0, "aliases": []},
+        {"id": rrhh, "name": "Recursos humanos", "documents": 1, "aliases": []},
     ]
 
     renamed = await admin.patch(f"{CATEGORIES}/{rrhh}", json={"name": "Personas"})
     assert renamed.status_code == 200
-    assert renamed.json() == {"id": rrhh, "name": "Personas", "documents": 1}
+    assert renamed.json() == {"id": rrhh, "name": "Personas", "documents": 1, "aliases": []}
 
     assert (await admin.delete(f"{CATEGORIES}/{rrhh}")).status_code == 204
     assert [c["name"] for c in (await admin.get(CATEGORIES)).json()] == ["Calidad"]

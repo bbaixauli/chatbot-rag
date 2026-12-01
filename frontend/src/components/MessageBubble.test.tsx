@@ -176,4 +176,24 @@ describe('MessageBubble con fuentes', () => {
       'Buscado solo en: Recursos humanos, NOR-013',
     )
   })
+
+  it('indica la categoría nombrada en la pregunta (#94)', () => {
+    render(
+      <ul>
+        <MessageBubble
+          role="assistant"
+          content="Respuesta"
+          sources={[]}
+          scope={{
+            documents: [],
+            categories: [{ id: 1, name: 'Recursos humanos' }],
+            source: 'detected',
+          }}
+        />
+      </ul>,
+    )
+    expect(screen.getByText(/Buscado solo en/)).toHaveTextContent(
+      'Buscado solo en: Recursos humanos (nombrado en la pregunta)',
+    )
+  })
 })
