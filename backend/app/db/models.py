@@ -301,6 +301,11 @@ class QuestionLog(Base):
     # Caracteres por token con los que se estimó el prompt (#102); nulo: 3,5 (preguntas
     # anteriores a la calibración).
     prompt_chars_per_token: Mapped[float | None] = mapped_column(Float)
+    # Caracteres del prompt y cuántos son dígitos o signos (#103): con ellos se puede comparar
+    # la estimación con otros pesos (`diagnose tokens --pesos`). Si los hay, la estimación usó
+    # la longitud ponderada; si son nulos (preguntas anteriores), los caracteres sin ponderar.
+    prompt_chars: Mapped[int | None] = mapped_column(Integer)
+    prompt_symbol_chars: Mapped[int | None] = mapped_column(Integer)
 
 
 class AuditRunStatus(StrEnum):

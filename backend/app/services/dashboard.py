@@ -192,6 +192,9 @@ class QuestionRecord:
     prompt_tokens: int | None = None
     prompt_trim: dict[str, Any] | None = None
     prompt_chars_per_token: float | None = None
+    # Caracteres del prompt y cuántos son dígitos o signos (#103).
+    prompt_chars: int | None = None
+    prompt_symbol_chars: int | None = None
 
 
 async def record_question(
@@ -236,6 +239,8 @@ async def record_question(
                     prompt_tokens=record.prompt_tokens,
                     prompt_trim=record.prompt_trim,
                     prompt_chars_per_token=record.prompt_chars_per_token,
+                    prompt_chars=record.prompt_chars,
+                    prompt_symbol_chars=record.prompt_symbol_chars,
                 )
             )
             await session.commit()

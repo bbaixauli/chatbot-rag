@@ -9,10 +9,11 @@ Uso (desde `backend/`, o con `docker compose exec backend` en Docker):
     python -m app.diagnose index DOCUMENTO [DOCUMENTO ...] [--batch-check] [--truncation-check]
     python -m app.diagnose index --all [--max-chunks N]
     python -m app.diagnose query "pregunta" [--top N] [--document DOCUMENTO]
-    python -m app.diagnose tokens [--days N]
+    python -m app.diagnose tokens [--days N] [--pesos 1,1.5,2,2.5,3]
 
 DOCUMENTO es el id del documento o parte de su nombre de fichero. `tokens` compara, por
-modelo, el tamaño estimado del prompt con el que contó el servidor (#100). Solo lee: no
+modelo, el tamaño estimado del prompt con el que contó el servidor (#100), y cómo se
+ajustaría la estimación con otros pesos de los dígitos y signos (#103). Solo lee: no
 modifica la base de datos ni el índice. Cada fragmento se vuelve a enviar al servicio de
 embeddings, de uno en uno (y otra vez por cada comprobación opcional): en documentos grandes,
 limita la prueba con `--max-chunks`.
@@ -65,14 +66,18 @@ from app.services.rag import (
 from app.services.runtime_config import load_runtime_config
 from app.services.scope import indexed_documents
 from app.services.sections import document_headings
+from app.services.text_weight import SYMBOL_WEIGHT
 from app.services.token_estimates import (
     CALIBRATION_DAYS,
     CALIBRATION_MIN_SAMPLES,
+    DEFAULT_WEIGHTS,
     Calibration,
     ModelEstimate,
     TokenCalibration,
+    WeightFit,
     calibrate,
     model_estimates,
+    weight_fits,
 )
 from app.services.vectorstore import SearchHit, StoredChunk, VectorStore, VectorStoreError
 
@@ -664,9 +669,11 @@ def print_token_estimates(
     *,
     fixed: float = 0,
     calibrations: dict[str, Calibration] | None = None,
+    weights: dict[str, list[WeightFit]] | None = None,
 ) -> None:
-    """Informe de la precisión de la estimación de tokens por modelo (#100) y de su
-    calibración (#102). `fixed`: caracteres por token de la configuración (0: automáticos)."""
+    """Informe de la precisión de la estimación de tokens por modelo (#100), de su
+    calibración (#102) y del ajuste con otros pesos de los dígitos y signos (#103). `fixed`:
+    caracteres por token de la configuración (0: automáticos)."""
     print(f"Precisión de la estimación de tokens del prompt (últimos {days} días):", file=out)
     if fixed:
         print(f"Caracteres por token: {_decimal(fixed)} (fijados en la configuración)", file=out)
@@ -728,6 +735,9 @@ def print_token_estimates(
         calibration = (calibrations or {}).get(estimate.model)
         if calibration is not None and not fixed:
             _print_calibration(calibration, out)
+        fits = (weights or {}).get(estimate.model)
+        if fits:
+            _print_weights(fits, out)
 
 
 def _print_calibration(calibration: Calibration, out: TextIO) -> None:
@@ -746,6 +756,45 @@ def _print_calibration(calibration: Calibration, out: TextIO) -> None:
         )
 
 
+def _print_weights(fits: Sequence[WeightFit], out: TextIO) -> None:
+    samples = fits[0].samples
+    print(
+        f"   Peso de los dígitos y signos ({samples} preguntas con la composición del prompt):",
+        file=out,
+    )
+    best = min(fits, key=lambda fit: fit.waste)
+    for fit in fits:
+        notes = []
+        if fit.weight == SYMBOL_WEIGHT:
+            notes.append("actual")
+        if fit is best:
+            notes.append("menos dispersión")
+        label = _decimal(fit.weight) + (f" ({', '.join(notes)})" if notes else "")
+        print(
+            f"      {label}: {_decimal(fit.chars_per_token)} caracteres por token para cubrir "
+            f"el 95 % · mediana {_decimal(fit.median)} · un prompt típico desaprovecha el "
+            f"{_decimal(100 * fit.waste)} % de lo estimado",
+            file=out,
+        )
+    if samples < CALIBRATION_MIN_SAMPLES:
+        print(
+            f"      Aún son pocas preguntas (menos de {CALIBRATION_MIN_SAMPLES}): tómalo como "
+            "orientativo.",
+            file=out,
+        )
+
+
+def parse_weights(value: str) -> list[float]:
+    """Pesos separados por comas («1,1.5,2»), de 1 a 10."""
+    try:
+        weights = [float(part) for part in value.split(",") if part.strip()]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"pesos no válidos: {value}") from exc
+    if not weights or not all(1 <= weight <= 10 for weight in weights):
+        raise argparse.ArgumentTypeError("los pesos deben estar entre 1 y 10")
+    return weights
+
+
 async def run_tokens(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
     """Subcomando `tokens`: 2 si la estimación no es segura con algún modelo."""
     config = await load_runtime_config(settings)
@@ -762,6 +811,12 @@ async def run_tokens(args: argparse.Namespace, settings: Settings, out: TextIO) 
                 )
                 for estimate in estimates
             }
+            weights = {
+                estimate.model: await weight_fits(
+                    session, estimate.model, now - timedelta(days=args.days), args.pesos
+                )
+                for estimate in estimates
+            }
     finally:
         await engine.dispose()
     print_token_estimates(
@@ -771,6 +826,7 @@ async def run_tokens(args: argparse.Namespace, settings: Settings, out: TextIO) 
         out,
         fixed=config.llm.chars_per_token,
         calibrations=calibrations,
+        weights=weights,
     )
     return 2 if any(estimate.safe is False for estimate in estimates) else 0
 
@@ -923,6 +979,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tokens.add_argument(
         "--days", type=int, default=30, help="Preguntas de los últimos N días (por defecto 30)"
+    )
+    tokens.add_argument(
+        "--pesos",
+        type=parse_weights,
+        default=list(DEFAULT_WEIGHTS),
+        metavar="P1,P2,…",
+        help="Pesos de los dígitos y signos que se comparan (por defecto 1,1.5,2,2.5,3)",
     )
     return parser
 
