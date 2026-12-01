@@ -69,6 +69,7 @@ async def chat(
         config,
         request.app.state.retriever,
         request.app.state.token_calibration,
+        request.app.state.tokenizer,
     )
     try:
         prepared = await service.prepare(

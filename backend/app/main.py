@@ -27,6 +27,7 @@ from app.services.llm import ConfigurableLLM
 from app.services.rag import Retriever
 from app.services.runtime_config import ConfigStore
 from app.services.token_estimates import TokenCalibration
+from app.services.tokenizer import ConfigurableTokenizer
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.retriever = Retriever(app.state.embeddings, app.state.vector_store, config)
         # Caracteres por token para estimar el prompt, calibrados por modelo (#102).
         app.state.token_calibration = TokenCalibration(app.state.sessionmaker)
+        # Recuento exacto del prompt con el tokenizador del servidor, si se configura (#104).
+        app.state.tokenizer = ConfigurableTokenizer(config)
         app.state.health = HealthChecker(app.state.vector_store, app.state.embeddings)
         tasks = await build_task_runner(settings)
         app.state.tasks = tasks

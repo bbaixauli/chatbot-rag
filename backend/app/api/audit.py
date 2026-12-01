@@ -133,6 +133,8 @@ class EntryOut(BaseModel):
     prompt_tokens_estimated: int | None = None
     prompt_tokens: int | None = None
     prompt_trim: dict[str, Any] | None = None
+    # Según el tokenizador del servidor antes de enviarlo (#104).
+    prompt_tokens_tokenizer: int | None = None
     # Falló la búsqueda en la documentación (#95).
     retrieval_failed: bool = False
     # Dónde se buscó, si la búsqueda se limitó a unos documentos o categorías (#58, #85).
@@ -206,6 +208,7 @@ def _entry(
         prompt_tokens_estimated=row.prompt_tokens_estimated,
         prompt_tokens=row.prompt_tokens,
         prompt_trim=row.prompt_trim,
+        prompt_tokens_tokenizer=row.prompt_tokens_tokenizer,
         retrieval_failed=row.retrieval_failed,
         searched_in=SearchedInOut(**asdict(where)) if where else None,
     )
@@ -445,6 +448,7 @@ LOG_HEADERS = [
     "Error",
     "Tokens del prompt (estimados)",
     "Tokens del prompt (servidor)",
+    "Tokens del prompt (tokenizador)",
     "Recortes del prompt",
     "Búsqueda limitada a",
 ]
@@ -476,6 +480,7 @@ def _log_row(
         safe(row.error_detail),
         row.prompt_tokens_estimated if row.prompt_tokens_estimated is not None else "",
         row.prompt_tokens if row.prompt_tokens is not None else "",
+        row.prompt_tokens_tokenizer if row.prompt_tokens_tokenizer is not None else "",
         dashboard.trim_label(row.prompt_trim),
         safe(searched[row.id].label) if row.id in searched else "",
     ]

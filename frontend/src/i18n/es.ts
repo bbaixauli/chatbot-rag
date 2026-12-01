@@ -178,6 +178,8 @@ export const t = {
       starttls: 'STARTTLS (puerto 587)',
       ssl: 'SSL/TLS (puerto 465)',
       plain: 'Sin cifrar (solo en la red interna)',
+      estimate: 'Estimarlo por caracteres',
+      vllm: 'Contarlo con el tokenizador de vLLM',
       answer: 'Responder sin documentación, con un aviso',
       refuse: 'No responder y mostrar un error',
     } as Record<string, string>,
@@ -201,6 +203,8 @@ export const t = {
           context_window_tokens: 'Ventana de contexto (tokens)',
           response_reserve_tokens: 'Reserva para la respuesta (tokens)',
           chars_per_token: 'Caracteres por token (0 = automático)',
+          token_counter: 'Tamaño del prompt',
+          tokenizer_url: 'URL del servidor vLLM (tokenizador)',
         },
         hints: {
           base_url: 'Por ejemplo, http://servidor-ia:4000/v1',
@@ -210,6 +214,10 @@ export const t = {
           response_reserve_tokens: 'Parte de la ventana que se deja libre para la respuesta.',
           chars_per_token:
             'Para estimar el tamaño del prompt sin el tokenizador del modelo, en texto corriente (los dígitos y signos cuentan el doble). Con 0 se calibra para cada modelo con lo que cuenta el servidor (3,5 hasta tener 30 preguntas de los últimos 30 días). Un valor fijo, entre 1 y 8, lo sustituye: «python -m app.diagnose tokens» muestra cuál cubriría el 95 % de los prompts.',
+          token_counter:
+            'Con vLLM, el prompt se cuenta con su tokenizador antes de enviarlo (una petición más por pregunta) y se ajusta con el recuento exacto. Si el tokenizador no responde, se usa la estimación.',
+          tokenizer_url:
+            'La del propio vLLM, sin /v1 (por ejemplo, http://vllm:8000). Vacía: la URL del servidor sin /v1. Si delante hay un proxy como LiteLLM, hay que indicarla.',
         },
       },
       embeddings: {
@@ -672,8 +680,15 @@ export const t = {
         ? `${where.categories.join(', ')} (${where.document_count} ${where.document_count === 1 ? 'documento' : 'documentos'})`
         : where.documents.join(', ')) +
       (where.source === 'detected' ? ' (nombrados en la pregunta)' : ''),
-    promptTokens: (estimated: number, counted: number | null | undefined) =>
-      `unos ${estimated} tokens` + (counted == null ? '' : ` (el servidor contó ${counted})`),
+    promptTokens: (
+      estimated: number,
+      counted: number | null | undefined,
+      tokenizer?: number | null,
+    ) =>
+      (tokenizer == null
+        ? `unos ${estimated} tokens`
+        : `${tokenizer} tokens según el tokenizador`) +
+      (counted == null ? '' : ` (el servidor contó ${counted})`),
     trim: (trim: PromptTrim) =>
       [
         trim.full_document ? 'documento completo sustituido por fragmentos' : '',

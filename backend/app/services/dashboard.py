@@ -195,6 +195,8 @@ class QuestionRecord:
     # Caracteres del prompt y cuántos son dígitos o signos (#103).
     prompt_chars: int | None = None
     prompt_symbol_chars: int | None = None
+    # Tokens del prompt según el tokenizador del servidor (#104).
+    prompt_tokens_tokenizer: int | None = None
 
 
 async def record_question(
@@ -241,6 +243,7 @@ async def record_question(
                     prompt_chars_per_token=record.prompt_chars_per_token,
                     prompt_chars=record.prompt_chars,
                     prompt_symbol_chars=record.prompt_symbol_chars,
+                    prompt_tokens_tokenizer=record.prompt_tokens_tokenizer,
                 )
             )
             await session.commit()

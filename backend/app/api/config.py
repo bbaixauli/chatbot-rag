@@ -44,6 +44,7 @@ from app.services.llm import ChatMessage as LLMMessage
 from app.services.llm import LLMError, build_llm_client
 from app.services.prompt_budget import CHARS_PER_TOKEN, TokenEstimator
 from app.services.runtime_config import ConfigStore
+from app.services.tokenizer import Tokenizer, TokenizerError, build_tokenizer
 
 router = APIRouter(prefix="/admin/config", tags=["admin"])
 logger = logging.getLogger(__name__)
@@ -307,7 +308,34 @@ async def _check_llm(config: LlmConfig, tls: TlsConfig) -> TestOut:
     answer = " ".join("".join(parts).split())[:TEST_SAMPLE_CHARS]
     if not answer:
         return TestOut(ok=False, detail=f"El modelo «{config.model}» no ha devuelto texto")
-    return TestOut(ok=True, detail=f"El modelo «{config.model}» responde: «{answer}»")
+    detail = f"El modelo «{config.model}» responde: «{answer}»"
+    tokenizer = build_tokenizer(config, tls)
+    if tokenizer is None:
+        return TestOut(ok=True, detail=detail)
+    return await _check_tokenizer(config, tokenizer, detail)
+
+
+async def _check_tokenizer(config: LlmConfig, tokenizer: Tokenizer, detail: str) -> TestOut:
+    """Cuenta un mensaje de prueba con el tokenizador del servidor (#104) y compara la
+    ventana configurada con la del servidor, si la indica."""
+    try:
+        count = await tokenizer.count([LLMMessage(role="user", content="Prueba de conexión")])
+    except TokenizerError as exc:
+        return TestOut(ok=False, detail=f"{detail}. Pero el tokenizador falla: {exc}")
+    detail += f". Tokenizador: {count.tokens} tokens en el mensaje de prueba"
+    window = config.context_window_tokens
+    if count.max_model_len is None:
+        return TestOut(ok=True, detail=f"{detail}.")
+    detail += f"; ventana del servidor: {count.max_model_len} tokens"
+    if window > count.max_model_len:
+        return TestOut(
+            ok=False,
+            detail=(
+                f"{detail}. La ventana configurada ({window}) es mayor que la del servidor: "
+                "redúcela para que el prompt no se recorte."
+            ),
+        )
+    return TestOut(ok=True, detail=f"{detail}.")
 
 
 async def _check_embeddings(embeddings: Embeddings) -> TestOut:

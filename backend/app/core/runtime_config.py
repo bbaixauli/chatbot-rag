@@ -84,6 +84,19 @@ class LlmConfig(ConfigGroup):
     # Caracteres por token con los que se estima el tamaño del prompt (#102): 0 = automático
     # (calibrado con el recuento del servidor, ver `services/token_estimates.py`).
     chars_per_token: float = Field(ge=0, le=MAX_CHARS_PER_TOKEN)
+    # Recuento exacto con el tokenizador del servidor (#104, ver `services/tokenizer.py`):
+    # «estimate» solo estima; «vllm» cuenta con `/tokenize` en `tokenizer_url` (sin ella, la
+    # URL del modelo sin `/v1`).
+    token_counter: Literal["estimate", "vllm"]
+    tokenizer_url: str | None = Field(max_length=2000)
+
+    @field_validator("tokenizer_url")
+    @classmethod
+    def _check_tokenizer_url(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        if value and not value.startswith(("http://", "https://")):
+            raise ValueError("La dirección del tokenizador debe empezar por http:// o https://")
+        return value or None
 
     @property
     def prompt_max_tokens(self) -> int | None:

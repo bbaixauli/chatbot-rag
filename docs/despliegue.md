@@ -521,6 +521,33 @@ sobreestimaría un prompt típico. El mejor peso es el de menos dispersión; si 
 claramente otro, abre una issue con el informe. Las preguntas anteriores no tienen esos datos:
 la calibración las usa mientras no haya 30 preguntas nuevas, y luego solo las nuevas.
 
+#### Recuento con el tokenizador de vLLM
+
+Si el modelo lo sirve **vLLM**, el prompt se puede contar con su tokenizador en lugar de solo
+estimarlo: **«Tamaño del prompt» → «Contarlo con el tokenizador de vLLM»** (*Configuración →
+Modelo de lenguaje*, visible con la ventana configurada; `CHATBOT_LLM_TOKEN_COUNTER=vllm`). Se
+usa el endpoint `POST /tokenize` de vLLM con los mensajes del chat, que aplica la plantilla del
+modelo: el recuento es el mismo que hará vLLM al responder.
+
+- El prompt se ajusta con la estimación y se cuenta antes de enviarlo. Si no cabe, o si se
+  recortó algo y sobra más del 10 % del límite, se corrigen los caracteres por token de esa
+  pregunta con lo contado y se vuelve a ajustar: como mucho tres recuentos por pregunta (y, en
+  cada reajuste, una búsqueda más en los documentos). Se envía el último que cabe.
+- Si el tokenizador no responde (3 segundos como máximo) o falla, se usa la estimación y el log
+  lo avisa (como mucho una vez cada cinco minutos).
+- La auditoría muestra los tokens según el tokenizador y la exportación los incluye en una
+  columna. La estimación se sigue registrando, así que la calibración sigue funcionando.
+
+`/tokenize` está en la raíz del servidor de vLLM, no en `/v1`, y **no pasa por LiteLLM**: si el
+modelo se usa a través de LiteLLM u otro proxy, indica en **«URL del servidor vLLM
+(tokenizador)»** (`CHATBOT_LLM_TOKENIZER_URL`) la dirección del propio vLLM, sin `/v1` (por
+ejemplo, `http://vllm:8000`), alcanzable desde el contenedor del backend. Vacía, se usa la URL
+del servidor sin `/v1` (vLLM sin proxy). Se usan los mismos certificados de confianza que con
+el modelo. No se envía clave de API: vLLM solo la exige en las rutas de `/v1`.
+
+**Probar conexión** cuenta además un mensaje de prueba con el tokenizador y compara la ventana
+configurada con la del servidor (`max_model_len`): si la configurada es mayor, avisa.
+
 Para consultarla o, si una configuración deja la aplicación inservible, volver a los valores de
 `.env`:
 
