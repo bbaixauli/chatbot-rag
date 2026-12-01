@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     # Caracteres por token para estimar el tamaño del prompt (#102). 0 = automático: se
     # calibra para el modelo con lo que cuenta el servidor (3,5 mientras no hay muestras).
     llm_chars_per_token: float = Field(default=0, ge=0, le=8)
+    # Recuento exacto del prompt (#104): «estimate» lo estima por caracteres; «vllm» lo cuenta
+    # con el endpoint /tokenize de vLLM, en `llm_tokenizer_url` (vacío: la URL del modelo sin
+    # /v1; con un proxy como LiteLLM delante, la del propio vLLM).
+    llm_token_counter: Literal["estimate", "vllm"] = "estimate"  # noqa: S105 (no es un secreto)
+    llm_tokenizer_url: str | None = None
 
     # Administración. Sin contraseña configurada, la administración queda deshabilitada.
     admin_username: str = "admin"

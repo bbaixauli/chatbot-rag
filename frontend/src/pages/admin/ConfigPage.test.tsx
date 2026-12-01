@@ -35,6 +35,8 @@ function appConfig(): AppConfig {
         context_window_tokens: 0,
         response_reserve_tokens: 1024,
         chars_per_token: 0,
+        token_counter: 'estimate',
+        tokenizer_url: null,
       }),
       embeddings: group(
         {
@@ -306,6 +308,29 @@ describe('ConfigPage', () => {
 
     expect(await llm.findByText('Cambios guardados.')).toBeInTheDocument()
     expect(sent[0].body).toMatchObject({ context_window_tokens: 8192, chars_per_token: 2.8 })
+  })
+
+  it('cuenta el prompt con el tokenizador de vLLM (#104)', async () => {
+    const { sent } = configApi()
+    renderApp('/admin/config')
+    const llm = await section('Modelo de lenguaje')
+    const url = 'URL del servidor vLLM (tokenizador)'
+    expect(llm.queryByLabelText('Tamaño del prompt')).toBeNull()
+
+    await userEvent.clear(llm.getByLabelText('Ventana de contexto (tokens)'))
+    await userEvent.type(llm.getByLabelText('Ventana de contexto (tokens)'), '8192')
+    const counter = llm.getByLabelText('Tamaño del prompt')
+    expect(counter).toHaveValue('estimate')
+    expect(llm.queryByLabelText(url)).toBeNull()
+    await userEvent.selectOptions(counter, 'vllm')
+    await userEvent.type(llm.getByLabelText(url), 'http://vllm:8000')
+    await userEvent.click(llm.getByRole('button', { name: 'Guardar' }))
+
+    expect(await llm.findByText('Cambios guardados.')).toBeInTheDocument()
+    expect(sent[0].body).toMatchObject({
+      token_counter: 'vllm',
+      tokenizer_url: 'http://vllm:8000',
+    })
   })
 
   it('valida los campos antes de enviar', async () => {

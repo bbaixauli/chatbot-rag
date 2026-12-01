@@ -691,7 +691,11 @@ function LogRow({ entry }: { entry: AuditEntry }) {
             <dd>
               {entry.prompt_tokens_estimated == null
                 ? '—'
-                : t.audit.promptTokens(entry.prompt_tokens_estimated, entry.prompt_tokens)}
+                : t.audit.promptTokens(
+                    entry.prompt_tokens_estimated,
+                    entry.prompt_tokens,
+                    entry.prompt_tokens_tokenizer,
+                  )}
             </dd>
             {entry.prompt_trim && (
               <>

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.runtime_config import RuntimeConfig
+from app.core.runtime_config import MAX_CHARS_PER_TOKEN, MIN_CHARS_PER_TOKEN, RuntimeConfig
 from app.db.models import (
     AccessKind,
     Document,
@@ -54,6 +54,7 @@ from app.services.scope import (
     resolve_scope,
 )
 from app.services.token_estimates import TokenCalibration
+from app.services.tokenizer import ConfigurableTokenizer
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,12 @@ RETRIEVAL_REFUSED_MESSAGE = (
 RETRIEVAL_REFUSED_DETAIL = (
     "No se pudo consultar la documentación y la configuración impide responder sin ella"
 )
+# Recuento con el tokenizador del servidor (#104): como mucho estos recuentos por pregunta;
+# se vuelve a ajustar para aprovechar el sitio si, tras recortar, se usa menos de esta parte
+# del límite; y la corrección deja este margen.
+MAX_TOKENIZER_COUNTS = 3
+TOKENIZER_ROOM_RATIO = 0.9
+TOKENIZER_MARGIN = 0.97
 
 
 class ConversationNotFoundError(Exception):
@@ -127,6 +134,26 @@ def source_payload(source: ContextSource, cited: bool) -> dict[str, Any]:
 
 
 @dataclass(slots=True)
+class FittedPrompt:
+    """Prompt ajustado a la ventana del modelo, con sus fuentes y recortes."""
+
+    prompt: list[ChatMessage]
+    sources: list[ContextSource]
+    # Falló la búsqueda en la documentación (#95).
+    failed: bool
+    trim: PromptTrim
+    # Tokens según el tokenizador del servidor (#104), si se ha contado.
+    counted: int | None = None
+
+
+def corrected_estimator(tokens: TokenEstimator, estimated: int, counted: int) -> TokenEstimator:
+    """Estimador con los caracteres por token corregidos para que lo estimado de un prompt
+    coincida (con un pequeño margen) con lo que contó el tokenizador (#104)."""
+    value = tokens.chars_per_token * estimated / max(counted, 1) * TOKENIZER_MARGIN
+    return TokenEstimator(min(MAX_CHARS_PER_TOKEN, max(MIN_CHARS_PER_TOKEN, value)))
+
+
+@dataclass(slots=True)
 class Requester:
     """Quién pregunta y desde dónde (para la auditoría, #50)."""
 
@@ -169,16 +196,20 @@ class ChatService:
         config: RuntimeConfig,
         retriever: Retriever | None = None,
         calibration: TokenCalibration | None = None,
+        tokenizer: ConfigurableTokenizer | None = None,
     ) -> None:
         """`config` es la configuración vigente al recibir la pregunta: se usa la misma de
         principio a fin aunque se cambie en la administración mientras tanto. `calibration`
-        da los caracteres por token con los que se estima el prompt (#102); sin ella, 3,5."""
+        da los caracteres por token con los que se estima el prompt (#102); sin ella, 3,5.
+        `tokenizer` cuenta el prompt con el tokenizador del servidor si está configurado
+        (#104)."""
         self._sessionmaker = sessionmaker
         self._llm = llm
         self._settings = settings
         self._config = config
         self._retriever = retriever
         self._calibration = calibration
+        self._tokenizer = tokenizer
         self._tokens = TokenEstimator()
 
     async def prepare(
@@ -295,11 +326,8 @@ class ChatService:
                 record.scope_source = origin.value
                 scope_payload = scope.payload(origin.value)
                 yield sse_event("scope", scope_payload)
-        trim = PromptTrim()
         try:
-            prompt, sources, retrieval_failed = await self._fit_prompt(
-                prepared, query, scope_ids, trim
-            )
+            fitted = await self._fit_counted(prepared, query, scope_ids)
         except PromptTooLargeError as exc:
             record.status = QuestionStatus.ERROR
             record.error_detail = str(exc)
@@ -311,6 +339,13 @@ class ChatService:
             )
             yield sse_event("error", {"detail": TOO_LARGE_MESSAGE})
             return
+        prompt, sources, retrieval_failed, trim = (
+            fitted.prompt,
+            fitted.sources,
+            fitted.failed,
+            fitted.trim,
+        )
+        record.prompt_tokens_tokenizer = fitted.counted
         record.sources_retrieved = len(sources)
         record.retrieval_failed = retrieval_failed
         if retrieval_failed and self._config.rag.on_retrieval_failure == "refuse":
@@ -426,17 +461,87 @@ class ChatService:
             for s in sources
         ]
 
+    async def _fit_counted(
+        self, prepared: PreparedChat, query: str | None, scope_ids: list[str]
+    ) -> FittedPrompt:
+        """El prompt ajustado a la ventana del modelo y, con el tokenizador del servidor
+        (#104), contado.
+
+        Se ajusta con la estimación y se cuenta. Si no cabe, o si se recortó algo y sobra más
+        del 10 % del límite, se corrigen los caracteres por token de esta pregunta con lo
+        contado y se vuelve a ajustar, hasta `MAX_TOKENIZER_COUNTS` recuentos. Se envía el
+        último que cabe. Si el tokenizador falla, se sigue con la estimación.
+        """
+        tokens = self._tokens
+        fitted = await self._fit_prompt(prepared, query, scope_ids, tokens)
+        limit = self._config.llm.prompt_max_tokens
+        tokenizer = (
+            self._tokenizer.current() if self._tokenizer is not None and limit is not None else None
+        )
+        if self._tokenizer is None or tokenizer is None or limit is None:
+            self._log_trim(prepared, fitted, limit)
+            return fitted
+        best: FittedPrompt | None = None
+        for attempt in range(1, MAX_TOKENIZER_COUNTS + 1):
+            counted = await self._tokenizer.count(tokenizer, fitted.prompt)
+            if counted is None:
+                break
+            fitted.counted = counted
+            if counted <= limit:
+                best = fitted
+                if not fitted.trim.payload or counted >= limit * TOKENIZER_ROOM_RATIO:
+                    break
+            elif best is not None:
+                break  # Con más contexto ya no cabe: se queda el anterior.
+            if attempt == MAX_TOKENIZER_COUNTS:
+                break
+            tokens = corrected_estimator(tokens, tokens.messages_tokens(fitted.prompt), counted)
+            try:
+                fitted = await self._fit_prompt(prepared, query, scope_ids, tokens)
+            except PromptTooLargeError:
+                break
+        chosen = best or fitted
+        self._log_trim(prepared, chosen, limit)
+        if chosen.counted is not None and chosen.counted > limit:
+            logger.warning(
+                "El prompt ocupa %d tokens según el tokenizador y el límite es %d: se envía "
+                "igualmente en la conversación %s",
+                chosen.counted,
+                limit,
+                prepared.conversation_id,
+                extra={"conversation_id": prepared.conversation_id},
+            )
+        return chosen
+
+    def _log_trim(self, prepared: PreparedChat, fitted: FittedPrompt, limit: int | None) -> None:
+        if not fitted.trim.payload or limit is None:
+            return
+        size = (
+            f"{fitted.counted} tokens (tokenizador)"
+            if fitted.counted is not None
+            else f"unos {self._tokens.messages_tokens(fitted.prompt)} tokens"
+        )
+        logger.warning(
+            "Prompt ajustado a la ventana del modelo en la conversación %s: %s de %d; recortes: %s",
+            prepared.conversation_id,
+            size,
+            limit,
+            fitted.trim.payload,
+            extra={"conversation_id": prepared.conversation_id},
+        )
+
     async def _fit_prompt(
         self,
         prepared: PreparedChat,
         query: str | None,
         scope_ids: list[str],
-        trim: PromptTrim,
-    ) -> tuple[list[ChatMessage], list[ContextSource], bool]:
+        tokens: TokenEstimator,
+    ) -> FittedPrompt:
         """Prompt (sistema con la documentación, historial y pregunta), fuentes y si falló la
         búsqueda en la documentación (#95), dentro de la ventana del modelo si está
-        configurada (ver `services/prompt_budget.py`)."""
+        configurada (ver `services/prompt_budget.py`), estimado con `tokens`."""
         limit = self._config.llm.prompt_max_tokens
+        trim = PromptTrim()
         failed = note = False
         if limit is None:
             sources: list[ContextSource] = []
@@ -452,17 +557,17 @@ class ChatService:
                 "system",
                 build_system_prompt(prepared.system_prompt, sources, no_sources_note=note),
             )
-            return [system, *prepared.history], sources, failed
+            return FittedPrompt([system, *prepared.history], sources, failed, trim)
 
         *previous, question = prepared.history
-        minimal = self._tokens.message_tokens(ChatMessage("system", prepared.system_prompt))
-        minimal += self._tokens.message_tokens(question)
+        minimal = tokens.message_tokens(ChatMessage("system", prepared.system_prompt))
+        minimal += tokens.message_tokens(question)
         if minimal > limit:
             raise PromptTooLargeError(minimal, limit)
         # 1-3: el último intercambio se conserva mientras quede sitio para él; la
         # documentación ocupa lo que quede, y el historial más antiguo, lo que sobre.
         last, older = previous[-2:], previous[:-2]
-        if minimal + self._tokens.messages_tokens(last) > limit:
+        if minimal + tokens.messages_tokens(last) > limit:
             trim.history += len(last)  # 4
             last = []
         sources = []
@@ -470,7 +575,7 @@ class ChatService:
             retrieval = await self._retriever.retrieve_within(
                 query,
                 scope_ids or None,
-                self._tokens.documents_budget(limit, minimal + self._tokens.messages_tokens(last)),
+                tokens.documents_budget(limit, minimal + tokens.messages_tokens(last)),
                 questions=[prepared.question],
             )
             self._log_sections(prepared, retrieval)
@@ -485,9 +590,9 @@ class ChatService:
                 "system",
                 build_system_prompt(prepared.system_prompt, sources, no_sources_note=note),
             )
-            return system, self._tokens.message_tokens(system) + self._tokens.message_tokens(
+            return system, tokens.message_tokens(system) + tokens.message_tokens(
                 question
-            ) + self._tokens.messages_tokens(last)
+            ) + tokens.messages_tokens(last)
 
         system, used = fixed(sources, note)
         if note and used > limit:
@@ -498,20 +603,9 @@ class ChatService:
             sources = [replace(s, number=n) for n, s in enumerate(sources[:-1], start=1)]
             trim.sources += 1
             system, used = fixed(sources, False)
-        kept, dropped = self._tokens.fit_recent(older, limit - used)
+        kept, dropped = tokens.fit_recent(older, limit - used)
         trim.history += dropped
-        prompt = [system, *kept, *last, question]
-        if trim.payload:
-            logger.warning(
-                "Prompt ajustado a la ventana del modelo en la conversación %s: unos %d tokens "
-                "de %d; recortes: %s",
-                prepared.conversation_id,
-                self._tokens.messages_tokens(prompt),
-                limit,
-                trim.payload,
-                extra={"conversation_id": prepared.conversation_id},
-            )
-        return prompt, sources, failed
+        return FittedPrompt([system, *kept, *last, question], sources, failed, trim)
 
     async def _no_sources_note(self, retrieval: Retrieval) -> bool:
         """Si hay que decir al modelo que no se ha encontrado documentación (#96): no se ha
@@ -544,7 +638,8 @@ class ChatService:
         si la estimación se quedó corta (#101)."""
         counted = usage.prompt_tokens
         record.prompt_tokens = counted
-        estimated = record.prompt_tokens_estimated or 0
+        # Con el recuento del tokenizador (#104), la comparación es con él: es exacto.
+        estimated = record.prompt_tokens_tokenizer or record.prompt_tokens_estimated or 0
         llm = self._config.llm
         window = llm.context_window_tokens or None
         limit = llm.prompt_max_tokens

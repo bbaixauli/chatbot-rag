@@ -306,6 +306,10 @@ class QuestionLog(Base):
     # la longitud ponderada; si son nulos (preguntas anteriores), los caracteres sin ponderar.
     prompt_chars: Mapped[int | None] = mapped_column(Integer)
     prompt_symbol_chars: Mapped[int | None] = mapped_column(Integer)
+    # Tokens del prompt según el tokenizador del servidor antes de enviarlo (#104); nulo si
+    # solo se estimó o el tokenizador falló. `prompt_tokens_estimated` es siempre la
+    # estimación con `prompt_chars_per_token` (la calibración la compara con lo contado).
+    prompt_tokens_tokenizer: Mapped[int | None] = mapped_column(Integer)
 
 
 class AuditRunStatus(StrEnum):

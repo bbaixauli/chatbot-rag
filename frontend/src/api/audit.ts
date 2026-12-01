@@ -59,6 +59,8 @@ export interface AuditEntry {
   prompt_tokens_estimated?: number | null
   prompt_tokens?: number | null
   prompt_trim?: PromptTrim | null
+  /** Tokens según el tokenizador del servidor antes de enviarlo (#104). */
+  prompt_tokens_tokenizer?: number | null
   /** Falló la búsqueda en la documentación (#95). */
   retrieval_failed?: boolean
   /** Dónde se buscó, si se limitó la búsqueda (#58, #85). */

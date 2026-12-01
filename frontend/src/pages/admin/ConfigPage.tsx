@@ -84,6 +84,19 @@ const GROUPS: GroupSpec[] = [
         step: 0.1,
         visible: withWindow,
       },
+      {
+        name: 'token_counter',
+        kind: 'select',
+        options: ['estimate', 'vllm'],
+        visible: (state) => remoteProvider(state) && withWindow(state),
+      },
+      {
+        name: 'tokenizer_url',
+        kind: 'url',
+        optional: true,
+        visible: (state) =>
+          remoteProvider(state) && withWindow(state) && state.values.token_counter === 'vllm',
+      },
     ],
   },
   {

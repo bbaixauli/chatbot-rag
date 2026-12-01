@@ -306,6 +306,24 @@ describe('AuditPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('muestra el recuento del tokenizador si lo hay (#104)', async () => {
+    const entry = {
+      ...alert(1).entry,
+      prompt_tokens_estimated: 7100,
+      prompt_tokens: 6990,
+      prompt_tokens_tokenizer: 6988,
+    }
+    api(both, {
+      'GET /admin/audit/log*': () => jsonResponse({ total: 1, page: 1, size: 25, items: [entry] }),
+    })
+    renderApp('/admin/audit?vista=log')
+    const table = await screen.findByRole('table', { name: 'Registro completo' })
+
+    expect(
+      within(table).getByText('6988 tokens según el tokenizador (el servidor contó 6990)'),
+    ).toBeInTheDocument()
+  })
+
   it('muestra dónde se buscó', async () => {
     const entry = (id: number, searched_in: object | null) => ({
       ...alert(id).entry,
