@@ -59,13 +59,20 @@ def clean_aliases(aliases: list[str], name: str) -> list[str]:
 
 async def list_categories(session: AsyncSession) -> list[CategoryInfo]:
     """Categorías por nombre, con cuántos documentos tiene cada una."""
+    # Se cuenta aparte: PostgreSQL no puede agrupar por una columna JSON (`aliases`).
+    counts = (
+        select(Document.category_id, func.count(Document.id).label("documents"))
+        .where(Document.category_id.is_not(None))
+        .group_by(Document.category_id)
+        .subquery()
+    )
     rows = await session.execute(
-        select(Category.id, Category.name, Category.aliases, func.count(Document.id))
-        .outerjoin(Document, Document.category_id == Category.id)
-        .group_by(Category.id, Category.name, Category.aliases)
+        select(Category.id, Category.name, Category.aliases, counts.c.documents).outerjoin(
+            counts, counts.c.category_id == Category.id
+        )
     )
     categories = [
-        CategoryInfo(id, name, int(count), list(aliases or []))
+        CategoryInfo(id, name, int(count or 0), list(aliases or []))
         for id, name, aliases, count in rows.all()
     ]
     return sorted(categories, key=lambda c: c.name.casefold())
