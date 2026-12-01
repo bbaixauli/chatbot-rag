@@ -20,6 +20,7 @@ import { ConfigPage } from './pages/admin/ConfigPage'
 import { DocumentsPage } from './pages/admin/DocumentsPage'
 import { LoginPage } from './pages/admin/LoginPage'
 import { PromptPage } from './pages/admin/PromptPage'
+import { WidgetPage } from './pages/admin/WidgetPage'
 
 export function Layout() {
   const location = useLocation()
@@ -92,6 +93,7 @@ export function AppRoutes() {
         <Route path="chat" element={<ChatStartPage />} />
         <Route path="appearance" element={<AppearancePage />} />
         <Route path="config" element={<ConfigPage />} />
+        <Route path="widget" element={<WidgetPage />} />
       </Route>
     </Routes>
   )

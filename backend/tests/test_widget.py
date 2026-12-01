@@ -527,3 +527,29 @@ async def test_regular_chat_sources_have_no_signed_link(
         )
     [source] = next(data["sources"] for kind, data in parse_sse(response.text) if kind == "sources")
     assert "file_url" not in source
+
+
+async def test_the_chatbot_itself_can_use_the_widget_for_the_admin_preview(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    await configure(admin_client)
+    transport = ASGITransport(app=app)
+    same_origin = {"Sec-Fetch-Site": "same-origin"}
+    async with AsyncClient(transport=transport, base_url="http://test", headers=same_origin) as own:
+        assert (await own.get("/api/v1/widget/config")).status_code == 200
+        token = await new_token(own)
+        await ask(own, token, "Hola")
+    # El token del propio chatbot no vale desde otra web (ni al revés).
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers={"Origin": ORIGIN}
+    ) as host:
+        response = await host.post(
+            "/api/v1/widget/chat",
+            json={"message": "Hola"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 401
+    # Sigue haciendo falta que el widget esté disponible.
+    await configure(admin_client, enabled=False)
+    async with AsyncClient(transport=transport, base_url="http://test", headers=same_origin) as own:
+        assert (await own.get("/api/v1/widget/config")).status_code == 403

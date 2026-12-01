@@ -49,6 +49,8 @@ router = APIRouter(prefix="/admin/widget", tags=["widget"])
 WIDGET_PREFIX = "/api/v1/widget"
 ICON_PATH = f"{WIDGET_PREFIX}/icon"
 UNAVAILABLE = "El chat no está disponible en esta web"
+# «Origen» de los tokens pedidos desde el propio chatbot (vista previa de la administración).
+SAME_ORIGIN = "same-origin"
 
 # Colores de la apariencia que usa el widget (el resto no le hacen falta).
 WIDGET_COLORS = (
@@ -93,7 +95,14 @@ async def _usable(db: DbSession, config: RuntimeConfigDep) -> WidgetConfig:
 
 
 async def widget_origin(request: Request, widget: Annotated[WidgetConfig, Depends(_usable)]) -> str:
-    """Origen de la web anfitriona, si el widget se puede usar desde él."""
+    """Origen de la web anfitriona, si el widget se puede usar desde él.
+
+    Desde el propio chatbot (la vista previa de la administración) se admite sin estar en
+    la lista. Se reconoce por `Sec-Fetch-Site`, que pone el navegador y una web ajena no
+    puede falsear (detrás del proxy, `Host` no basta: puede llegar sin el puerto).
+    """
+    if request.headers.get("sec-fetch-site") == "same-origin":
+        return SAME_ORIGIN
     origin = request.headers.get("origin")
     if not widget.allows(origin):
         raise HTTPException(status.HTTP_403_FORBIDDEN, UNAVAILABLE)

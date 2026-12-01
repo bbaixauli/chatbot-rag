@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiGet, apiRequest } from './client'
+import { API_BASE, apiGet, apiRequest, apiUpload } from './client'
 
 export type HeaderStyle = 'clara' | 'marca'
 
@@ -69,19 +69,7 @@ export const deleteLogo = () =>
   apiRequest<AdminAppearance>('/admin/appearance/logo', { method: 'DELETE' })
 
 /** Sube el logo. Los errores de validación (422) traen un mensaje para mostrar. */
-export async function uploadLogo(file: File): Promise<AdminAppearance> {
-  const body = new FormData()
-  body.append('file', file)
-  const response = await fetch(`${API_BASE}/admin/appearance/logo`, { method: 'PUT', body })
-  if (!response.ok) {
-    const detail = await response
-      .json()
-      .then((data: { detail?: unknown }) => (typeof data.detail === 'string' ? data.detail : null))
-      .catch(() => null)
-    throw new ApiError(response.status, detail ?? `PUT /admin/appearance/logo → ${response.status}`)
-  }
-  return (await response.json()) as AdminAppearance
-}
+export const uploadLogo = (file: File) => apiUpload<AdminAppearance>('/admin/appearance/logo', file)
 
 /** Vuelve a cargar la hoja de estilos de la apariencia (tras guardarla). */
 export function reloadStylesheet() {

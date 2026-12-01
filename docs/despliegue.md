@@ -701,6 +701,53 @@ Los colores, tipos de letra, logo y textos del pie se configuran en *Administrac
 Apariencia*. Los valores para el Ayuntamiento de Valladolid, según su manual de estilos para
 aplicaciones internas, están en [estilos-valladolid.md](estilos-valladolid.md).
 
+## Widget para otras webs
+
+*Administración → Widget* activa el widget, fija los **orígenes permitidos** y da el código que
+se pega en las páginas de la web (antes de `</body>`):
+
+```html
+<script src="https://chatbot.organizacion.es/widget/chatbot.js" async></script>
+```
+
+Funciona así:
+
+- **Requisito:** el acceso anónimo (con LDAP) o las sesiones privadas (sin LDAP), en *Mensaje
+  inicial → Acceso al chat*. Con el historial compartido no funciona. Si se desactivan, el
+  widget deja de funcionar al momento, también en las páginas ya abiertas.
+- **Orígenes permitidos:** esquema, servidor y puerto de cada web (`https://www.organizacion.es`,
+  `http://intranet:8080`), sin ruta. Una web con otro origen no ve el widget. Solo las rutas
+  `/api/v1/widget/*` responden a otros orígenes (CORS, sin cookies); el resto de la API no.
+- **Sesión:** cada visitante recibe un token firmado con `CHATBOT_SESSION_SECRET`, ligado a la
+  web que lo pidió, que caduca a las 8 horas. Si el secreto cambia (o no se define y el
+  contenedor se reinicia), el widget empieza una conversación nueva.
+- **Fuentes:** los enlaces a los documentos citados llevan una firma que caduca a las 24 horas,
+  y se abren sin iniciar sesión, también con LDAP. Quien tenga el enlace puede abrir ese
+  documento mientras no caduque.
+- **Registro:** las preguntas aparecen en el cuadro de mando y la auditoría con el acceso
+  «widget», con la IP y el navegador del visitante. El límite de peticiones del chat se aplica
+  por IP, como en el chat.
+
+Requisitos de la web anfitriona:
+
+- **HTTPS:** si la web usa HTTPS, el chatbot también debe usarlo: el navegador bloquea un
+  script `http://` en una página `https://` (contenido mixto).
+- **Política de seguridad de contenidos (CSP):** si la web la tiene, debe permitir la dirección
+  del chatbot en `script-src` (el script), `connect-src` (las preguntas) e `img-src` (el icono
+  configurado). Por ejemplo:
+  `script-src 'self' https://chatbot.organizacion.es; connect-src 'self' https://chatbot.organizacion.es; img-src 'self' https://chatbot.organizacion.es`.
+  Los estilos van dentro del propio widget (`style-src` no necesita cambios si admite
+  `<style>` en línea; si no, añade `'unsafe-inline'`).
+
+Con un **proxy propio** delante del chatbot, este debe dejar pasar sin cambios las cabeceras
+`Origin`, `Authorization` y `Sec-Fetch-Site` y las peticiones `OPTIONS` de `/api/v1/widget/*`,
+y no añadir cabeceras CORS propias. `/widget/chatbot.js` no lleva el hash en el nombre (las webs
+lo incluyen con una dirección fija): nginx lo sirve con `Cache-Control: no-cache`, así que los
+navegadores toman la versión nueva tras una actualización.
+
+En desarrollo (`npm run dev`), `/widget/chatbot.js` carga el código fuente del widget
+(`frontend/widget/src`), para probarlo desde otra web sin compilarlo.
+
 ## HTTPS
 
 El contenedor `frontend` sirve HTTP. Para servir la aplicación por HTTPS hay dos opciones:

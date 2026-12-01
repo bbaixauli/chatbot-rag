@@ -75,6 +75,8 @@ function AccessSection() {
       queryClient.setQueryData(ACCESS_KEY, data)
       // El chat (o el login) vuelve a consultar cómo se accede.
       void queryClient.invalidateQueries({ queryKey: AUTH_SESSION_KEY })
+      // El widget depende del acceso anónimo (#31).
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'widget'] })
     },
   })
 

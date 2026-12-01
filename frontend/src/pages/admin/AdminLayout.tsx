@@ -61,6 +61,7 @@ export function AdminLayout() {
           { to: '/admin/documents', label: t.nav.documents },
           { to: '/admin/chat', label: t.nav.chatStart },
           { to: '/admin/appearance', label: t.nav.appearance },
+          { to: '/admin/widget', label: t.nav.widget },
           { to: '/admin/config', label: t.nav.config },
         ]
       : []),
