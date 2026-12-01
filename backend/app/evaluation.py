@@ -47,6 +47,7 @@ from app.services.ingestion.titles import extract_title
 from app.services.llm import ChatMessage, LLMClient, build_llm_client
 from app.services.rag import rank_hits
 from app.services.runtime_config import load_runtime_config
+from app.services.summaries import indexed_summary
 from app.services.vectorstore import ChromaVectorStore, SearchHit
 
 # --- Conjunto de evaluación -------------------------------------------------------------
@@ -103,6 +104,8 @@ class SourceDocument:
     # Como en la aplicación (#75): van en el texto de los vectores (#118).
     title: str = ""
     category: str | None = None
+    # Resumen con el que se indexó en la aplicación (#64); con una carpeta no se generan.
+    summary: str | None = None
 
 
 def documents_from_folder(folder: Path) -> list[SourceDocument]:
@@ -133,7 +136,12 @@ async def documents_from_app(settings: Settings) -> list[SourceDocument]:
                 if path.is_file():
                     documents.append(
                         SourceDocument(
-                            path, row.filename, DocumentKind(row.kind), row.title, category
+                            path,
+                            row.filename,
+                            DocumentKind(row.kind),
+                            row.title,
+                            category,
+                            indexed_summary(row),
                         )
                     )
             return documents
@@ -245,6 +253,8 @@ _NO_PREPROCESSING = IndexingConfig(
     clean_toc_leaders=False,
     context_prefix=False,
     pdf_headings=False,
+    document_summary=False,
+    summary_llm_model=None,
 )
 
 
@@ -308,6 +318,7 @@ async def _build_index(
                 document.filename,
                 indexing,
                 document.category,
+                document.summary,
             )
         )
         await store.add(document.filename, document.filename, chunks, vectors)

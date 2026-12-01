@@ -5,6 +5,7 @@ import hashlib
 import logging
 import uuid
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -15,10 +16,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.runtime_config import ConfigSource, IndexingConfig
+from app.core.runtime_config import ConfigSource, IndexingConfig, RuntimeConfig
 from app.db.models import Category, Document, DocumentKind, DocumentStatus, utcnow
 from app.services.archives import ArchiveError, MemberReader, members, open_archive
 from app.services.embeddings import EmbeddingError, Embeddings
+from app.services.ingestion.chunker import Chunk
 from app.services.ingestion.parsers import ParseError, kind_for_filename, parse_document
 from app.services.ingestion.preprocess import (
     build_chunks,
@@ -26,6 +28,8 @@ from app.services.ingestion.preprocess import (
     preprocessing_signature,
 )
 from app.services.ingestion.titles import extract_title
+from app.services.passages import join_chunks
+from app.services.summaries import SummaryError, generate_summary, summary_key, summary_model
 from app.services.tasks import INDEX_DOCUMENT, REFRESH_DOCUMENT, TaskRunner
 from app.services.vectorstore import VectorStore, VectorStoreError
 from app.services.web import (
@@ -585,6 +589,11 @@ class DocumentService:
                 document.filename,
                 document.title,
             )
+            sha256, stored_summary, stored_key = (
+                document.sha256,
+                document.summary,
+                document.summary_key,
+            )
             category = (
                 await session.scalar(
                     select(Category.name).where(Category.id == document.category_id)
@@ -595,12 +604,21 @@ class DocumentService:
 
         chunk_count = 0
         error: str | None = None
-        indexing = self._config.current.indexing
+        config = self._config.current
+        indexing = config.indexing
         model_name = self._embeddings.model_name
+        # Resumen del documento (#64): el guardado si sigue valiendo; si no, se genera.
+        summarizer = summary_model(config)
+        summary = summary_error = None
+        key = summary_key(sha256, summarizer) if summarizer else None
         try:
             sections = await asyncio.to_thread(parse_document, path, kind)
             chunks = build_chunks(sections, indexing, kind)
-            texts = document_embedding_texts(chunks, title, filename, indexing, category)
+            if summarizer:
+                summary, summary_error = await self._summary(
+                    config, title, filename, chunks, stored_summary if stored_key == key else None
+                )
+            texts = document_embedding_texts(chunks, title, filename, indexing, category, summary)
             vectors = await self._embeddings.embed(texts)
             # Se sustituyen los fragmentos sin dejar el documento fuera del índice en ningún
             # momento (importante al reindexar): primero se escriben y luego se borran los
@@ -627,11 +645,38 @@ class DocumentService:
             document.embedding_model = None if error else model_name
             document.chunk_size_chars = None if error else indexing.chunk_size_chars
             document.chunk_overlap_chars = None if error else indexing.chunk_overlap_chars
-            document.preprocessing = None if error else preprocessing_signature(indexing, kind)
+            document.preprocessing = (
+                None
+                if error
+                else preprocessing_signature(indexing, kind, summarizer if summary else None)
+            )
+            if summary and not error:
+                document.summary, document.summary_key = summary, key
+            # Sin resumen activado se conserva el guardado: sirve si se vuelve a activar.
+            document.summary_error = summary_error
             document.indexed_title = None if error else title
             document.indexed_category = None if error else category
             document.updated_at = utcnow()
             await session.commit()
+
+    @staticmethod
+    async def _summary(
+        config: RuntimeConfig,
+        title: str,
+        filename: str,
+        chunks: Sequence[Chunk],
+        stored: str | None,
+    ) -> tuple[str | None, str | None]:
+        """Resumen del documento (#64) y, si no se pudo generar, el motivo. `stored` es el
+        guardado si se generó con el mismo contenido, modelo y prompt: no se regenera."""
+        if stored:
+            return stored, None
+        text = join_chunks([chunk.text for chunk in chunks])
+        try:
+            return await generate_summary(config, title, filename, text), None
+        except SummaryError as exc:
+            logger.warning("Documento «%s» indexado sin resumen: %s", filename, exc)
+            return None, str(exc)
 
     async def list(self) -> list[Document]:
         async with self._sessionmaker() as session:
@@ -748,6 +793,8 @@ class DocumentService:
         tienen marcados los fragmentos de índice. El título y la categoría (#75) solo
         cuentan si van en el texto de los vectores.
         """
+        # Con el resumen activado (#64), su modelo y prompt también cuentan.
+        summarizer = summary_model(self._config.current.replace_group("indexing", indexing))
         changed = [
             Document.embedding_model.is_distinct_from(model_name),
             Document.chunk_size_chars != indexing.chunk_size_chars,
@@ -756,9 +803,9 @@ class DocumentService:
                 case(
                     (
                         Document.kind == DocumentKind.PDF.value,
-                        preprocessing_signature(indexing, DocumentKind.PDF.value),
+                        preprocessing_signature(indexing, DocumentKind.PDF.value, summarizer),
                     ),
-                    else_=preprocessing_signature(indexing),
+                    else_=preprocessing_signature(indexing, None, summarizer),
                 )
             ),
         ]

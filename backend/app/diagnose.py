@@ -65,6 +65,7 @@ from app.services.rag import (
 from app.services.runtime_config import load_runtime_config
 from app.services.scope import ScopeCategory, detected_scope, indexed_documents
 from app.services.sections import document_headings
+from app.services.summaries import indexed_summary, summary_model
 from app.services.text_weight import SYMBOL_WEIGHT
 from app.services.token_estimates import (
     CALIBRATION_DAYS,
@@ -282,12 +283,14 @@ async def diagnose_document(
             f"Indexado con «{document.embedding_model}» pero el modelo configurado es "
             f"«{embeddings.model_name}»: hay que reindexarlo"
         )
-    signature = preprocessing_signature(config.indexing, document.kind)
+    signature = preprocessing_signature(config.indexing, document.kind, summary_model(config))
     if document.status == DocumentStatus.READY.value and document.preprocessing != signature:
         report.problems.append(
             f"Indexado con otro preprocesado del texto ({document.preprocessing or 'anterior'}; "
             f"vigente: {signature}): hay que reindexarlo"
         )
+    if document.summary_error:
+        report.notes.append(f"No se pudo generar su resumen (#64): {document.summary_error}")
 
     stored = await store.document_chunks(document.id)
     report.stored_chunks = len(stored)
@@ -348,6 +351,7 @@ async def diagnose_document(
         document.filename,
         config.indexing,
         document.indexed_category,
+        indexed_summary(document),
     )
     try:
         # Uno a uno: el resultado no depende de cómo agrupe el servidor las peticiones.

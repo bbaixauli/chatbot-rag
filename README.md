@@ -285,7 +285,10 @@ parecidos. Los ajustes quedan en el log, la auditoría y el cuadro de mando. Ver
 Antes de indexar se limpia el texto: se quitan de los PDF los encabezados y pies que se repiten
 en todas las páginas (sellos de firma electrónica, «Página 3 de 27»…), se quitan los puntos de
 relleno de los índices y cada fragmento se busca con el título del documento y su sección
-delante. Los fragmentos que parecen el índice del documento pesan menos en la búsqueda. Ver
+delante. Los fragmentos que parecen el índice del documento pesan menos en la búsqueda.
+Opcionalmente (*Indexación → Resumir cada documento con el modelo de lenguaje*, desactivado
+por defecto), se añade también un resumen de una o dos frases que el modelo genera para cada
+documento al indexarlo (una llamada por documento; se reutiliza al reindexar sin cambios). Ver
 [limpieza del texto](docs/despliegue.md#limpieza-del-texto-antes-de-indexar).
 
 ### Calibrar la búsqueda con un conjunto de evaluación

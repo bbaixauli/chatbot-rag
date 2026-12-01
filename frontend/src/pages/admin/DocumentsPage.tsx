@@ -665,6 +665,16 @@ function EditRow({ document, categories, onClose, onSaved }: EditRowProps) {
             </button>
           </div>
           <p className="w-full text-xs text-texto-secundario">{t.documents.editHint}</p>
+          {document.summary && (
+            <p className="w-full text-sm">
+              <span className="font-medium">{t.documents.summaryLabel}:</span> {document.summary}
+            </p>
+          )}
+          {document.summary_error && (
+            <p className="w-full text-xs text-aviso">
+              {t.documents.summaryError(document.summary_error)}
+            </p>
+          )}
           {save.isError && (
             <p role="alert" className="w-full text-sm text-error">
               {save.error instanceof ApiError && save.error.detail

@@ -53,6 +53,7 @@ const dailyAudit = (state: FormState) => state.values.schedule === 'daily'
 const auditWithModel = (state: FormState) => state.values.use_llm === true
 const auditEmail = (state: FormState) => state.values.notify_enabled === true
 const stripRepeatedLines = (state: FormState) => state.values.strip_repeated_lines === true
+const contextPrefix = (state: FormState) => state.values.context_prefix === true
 const webRefresh = (state: FormState) => state.values.refresh_enabled === true
 
 // Rangos: los mismos que valida el servidor (backend/app/core/runtime_config.py).
@@ -128,6 +129,13 @@ const GROUPS: GroupSpec[] = [
       { name: 'clean_toc_leaders', kind: 'boolean' },
       { name: 'context_prefix', kind: 'boolean' },
       { name: 'pdf_headings', kind: 'boolean' },
+      { name: 'document_summary', kind: 'boolean', visible: contextPrefix },
+      {
+        name: 'summary_llm_model',
+        kind: 'text',
+        optional: true,
+        visible: (state) => contextPrefix(state) && state.values.document_summary === true,
+      },
     ],
   },
   {

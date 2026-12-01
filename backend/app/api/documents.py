@@ -61,6 +61,9 @@ class DocumentOut(BaseModel):
     source_changed_at: datetime | None = None
     source_error: str | None = None
     source_not_found: int = 0
+    # Resumen generado por el modelo (#64) y, si falló la última vez, el motivo.
+    summary: str | None = None
+    summary_error: str | None = None
     # Indexado con otro modelo, troceado, preprocesado, título o categoría: hay que
     # reindexarlo.
     outdated: bool = False

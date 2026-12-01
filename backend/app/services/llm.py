@@ -180,6 +180,11 @@ class FakeLLMClient:
                 }
             )
             return
+        if system.startswith("Resume el documento"):
+            # Resumen simulado del documento (#64): a partir de su título.
+            title = question.splitlines()[0].removeprefix("Título: ")
+            yield f"Resumen simulado de «{title}»."
+            return
         if system.startswith("Reformula la pregunta"):
             # Reformulación simulada: preguntas anteriores del usuario + la de seguimiento.
             lines = question.splitlines()

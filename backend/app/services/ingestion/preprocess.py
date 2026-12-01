@@ -17,6 +17,7 @@ Lo que se extrae de los documentos no siempre es buen material para buscar:
   de cada fragmento (#74, ver `ingestion/headings.py`).
 """
 
+import hashlib
 import math
 import re
 from collections import Counter
@@ -30,6 +31,7 @@ from app.db.models import DocumentKind
 from app.services.ingestion.chunker import Chunk, chunk_sections
 from app.services.ingestion.headings import split_by_headings
 from app.services.ingestion.parsers import Section
+from app.services.summaries import SUMMARY_PROMPT_VERSION
 
 # Sube si cambia el preprocesado: los documentos indexados antes quedan desactualizados.
 PREPROCESSING_VERSION = 1
@@ -154,13 +156,15 @@ def embedding_text(
     indexing: IndexingConfig,
     category: str | None = None,
     file: str | None = None,
+    summary: str | None = None,
 ) -> str:
     """Texto con el que se calcula el vector de un fragmento (con su contexto, si procede).
 
     `document` es el nombre del documento (`document_label`) y `file`, el del fichero
     (`document_title`): si es distinto, también se incluye, porque suele llevar el código
     con el que se nombra el documento en las preguntas («el NOR-013», #62) y el título de
-    los metadatos no siempre lo tiene.
+    los metadatos no siempre lo tiene. `summary` es el resumen del documento generado por el
+    modelo (#64), si lo hay.
     """
     if not indexing.context_prefix:
         return text
@@ -169,6 +173,8 @@ def embedding_text(
         header.append(f"Fichero: {file}")
     if category:
         header.append(f"Categoría: {category}")
+    if summary:
+        header.append(f"Resumen: {summary}")
     if heading:
         header.append(f"Sección: {heading}")
     return "\n".join(header) + "\n\n" + text
@@ -190,8 +196,12 @@ def embedding_texts(
     indexing: IndexingConfig,
     category: str | None = None,
     file: str | None = None,
+    summary: str | None = None,
 ) -> list[str]:
-    return [embedding_text(c.text, document, c.heading, indexing, category, file) for c in chunks]
+    return [
+        embedding_text(c.text, document, c.heading, indexing, category, file, summary)
+        for c in chunks
+    ]
 
 
 def document_embedding_texts(
@@ -200,15 +210,21 @@ def document_embedding_texts(
     filename: str,
     indexing: IndexingConfig,
     category: str | None = None,
+    summary: str | None = None,
 ) -> list[str]:
     """Textos con los que se calculan los vectores de los fragmentos de un documento, a
-    partir de su título, su nombre de fichero y su categoría (#75).
+    partir de su título, su nombre de fichero, su categoría (#75) y su resumen (#64).
 
     La indexación, `app.diagnose` y `app.evaluation` deben usar esta misma función para que
     sus vectores sean comparables (#118).
     """
     return embedding_texts(
-        chunks, document_label(title, filename), indexing, category, document_title(filename)
+        chunks,
+        document_label(title, filename),
+        indexing,
+        category,
+        document_title(filename),
+        summary,
     )
 
 
@@ -217,11 +233,15 @@ def detects_headings(indexing: IndexingConfig, kind: str | None) -> bool:
     return indexing.pdf_headings and kind == DocumentKind.PDF.value
 
 
-def preprocessing_signature(indexing: IndexingConfig, kind: str | None = None) -> str:
+def preprocessing_signature(
+    indexing: IndexingConfig, kind: str | None = None, summary_model: str | None = None
+) -> str:
     """Resumen del preprocesado vigente, que se guarda con cada documento indexado.
 
     Depende del tipo de documento (`kind`) en lo que solo se aplica a algunos: así, cambiar
-    la detección de apartados solo deja desactualizados los PDF.
+    la detección de apartados solo deja desactualizados los PDF. `summary_model` es el
+    modelo del resumen del documento (#64) si se aplicó: un documento al que no se le pudo
+    generar queda desactualizado y se reintenta al reindexarlo.
     """
     parts = [f"v{PREPROCESSING_VERSION}"]
     if indexing.strip_repeated_lines:
@@ -232,4 +252,13 @@ def preprocessing_signature(indexing: IndexingConfig, kind: str | None = None) -
         parts.append("contexto")
     if detects_headings(indexing, kind):
         parts.append("apartados")
+    if summary_model and indexing.context_prefix:
+        parts.append(f"resumen={summary_fingerprint(summary_model)}")
     return ";".join(parts)
+
+
+def summary_fingerprint(model: str) -> str:
+    """Modelo y versión del prompt del resumen (#64), abreviados: la firma se guarda en una
+    columna de 64 caracteres."""
+    digest = hashlib.sha256(model.encode()).hexdigest()[:8]
+    return f"p{SUMMARY_PROMPT_VERSION}-{digest}"

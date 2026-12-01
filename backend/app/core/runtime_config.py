@@ -145,6 +145,8 @@ class IndexingConfig(ConfigGroup):
         "clean_toc_leaders": "indexing_clean_toc_leaders",
         "context_prefix": "indexing_context_prefix",
         "pdf_headings": "indexing_pdf_headings",
+        "document_summary": "indexing_document_summary",
+        "summary_llm_model": "indexing_summary_llm_model",
     }
     REINDEX_FIELDS = (
         "chunk_size_chars",
@@ -154,6 +156,8 @@ class IndexingConfig(ConfigGroup):
         "clean_toc_leaders",
         "context_prefix",
         "pdf_headings",
+        "document_summary",
+        "summary_llm_model",
     )
 
     upload_max_mb: int = Field(gt=0)
@@ -170,6 +174,11 @@ class IndexingConfig(ConfigGroup):
     context_prefix: bool
     # Encabezados numerados de los PDF como sección de los fragmentos (#74).
     pdf_headings: bool
+    # Resumen de cada documento, generado por el modelo de lenguaje, en el texto de los
+    # vectores (#64, ver `services/summaries.py`). Requiere `context_prefix`.
+    document_summary: bool
+    # Modelo para los resúmenes (en el servidor del chat); vacío: el del chat.
+    summary_llm_model: str | None = Field(max_length=MODEL_NAME_MAX_LENGTH)
 
 
 class RagConfig(ConfigGroup):
