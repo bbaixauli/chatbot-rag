@@ -306,7 +306,7 @@ function SnippetSection() {
   return (
     <Section title={t.widget.snippetTitle}>
       <p className="text-sm text-texto-secundario">{t.widget.snippetHint}</p>
-      <pre className="overflow-x-auto rounded border border-borde bg-fondo-alt p-3 text-sm">
+      <pre className="rounded border border-borde bg-fondo-alt p-3 text-sm break-all whitespace-pre-wrap">
         <code>{snippet}</code>
       </pre>
       <div className="flex flex-wrap items-center gap-4">

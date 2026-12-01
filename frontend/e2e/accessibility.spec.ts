@@ -71,6 +71,7 @@ for (const viewport of WIDTHS) {
         ['/admin/chat', 'Mensaje inicial del chat'],
         ['/admin/appearance', 'Apariencia'],
         ['/admin/config', 'Configuración'],
+        ['/admin/widget', 'Widget para otras webs'],
       ]) {
         await page.goto(path)
         await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()

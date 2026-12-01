@@ -107,6 +107,35 @@ curl -fsS -b "$WORK/p1" "$BASE/api/v1/conversations" | grep -q 'Pregunta privada
 [ "$(start_session p1)" = 200 ] || fail "no se pudo terminar la sesión privada"
 [ "$(curl -fsS -b "$WORK/p1" "$BASE/api/v1/conversations")" = "[]" ] \
   || fail "una sesión nueva ve conversaciones anteriores"
+
+step "Widget para otras webs (#31): script, CORS y chat desde otro origen"
+WEB=https://web.example
+curl -fsS -D "$WORK/widget.headers" -o "$WORK/chatbot.js" "$BASE/widget/chatbot.js" \
+  || fail "no se sirve /widget/chatbot.js"
+grep -qi '^content-type: .*javascript' "$WORK/widget.headers" || fail "tipo del script del widget"
+grep -qi '^cross-origin-resource-policy: cross-origin' "$WORK/widget.headers" \
+  || fail "falta Cross-Origin-Resource-Policy en el script del widget"
+grep -qi '^cache-control: no-cache' "$WORK/widget.headers" || fail "el script del widget se cachea"
+[ "$(code -b "$COOKIES" -X PUT -H 'Content-Type: application/json' \
+  -d "{\"enabled\":true,\"allowed_origins\":[\"$WEB\"]}" "$BASE/api/v1/admin/widget")" = 200 ] \
+  || fail "no se pudo activar el widget"
+curl -fsS -D - -o /dev/null -X OPTIONS -H "Origin: $WEB" \
+  -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization' \
+  "$BASE/api/v1/widget/chat" | grep -qi "^access-control-allow-origin: $WEB" \
+  || fail "el proxy no deja pasar el CORS del widget"
+token=$(curl -fsS -X POST -H "Origin: $WEB" "$BASE/api/v1/widget/session" \
+  | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+[ -n "$token" ] || fail "el widget no obtuvo un token"
+curl -fsS -N -H "Origin: $WEB" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{"message":"Hola desde el widget"}' \
+  "$BASE/api/v1/widget/chat" > "$WORK/widget-chat.txt"
+grep -q 'event: done' "$WORK/widget-chat.txt" || fail "el chat del widget no terminó"
+[ "$(code -X POST -H 'Origin: https://otra.example' "$BASE/api/v1/widget/session")" = 403 ] \
+  || fail "el widget responde a un origen no permitido"
+[ "$(code -b "$COOKIES" -X PUT -H 'Content-Type: application/json' \
+  -d '{"enabled":false}' "$BASE/api/v1/admin/widget")" = 200 ] \
+  || fail "no se pudo desactivar el widget"
+
 [ "$(private_sessions false)" = 200 ] || fail "no se pudieron desactivar las sesiones privadas"
 curl -fsS "$BASE/api/v1/conversations" | grep -q 'Hola desde Docker' \
   || fail "no se volvió al historial compartido"
