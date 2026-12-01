@@ -138,6 +138,12 @@ class Document(Base):
     # cambian, el documento queda desactualizado.
     indexed_title: Mapped[str | None] = mapped_column(String(255))
     indexed_category: Mapped[str | None] = mapped_column(String(100))
+    # Resumen generado por el modelo (#64): se añade al texto de los vectores si su
+    # preprocesado lo indica. `summary_key` identifica el contenido, el modelo y el prompt con
+    # que se generó (para no regenerarlo) y `summary_error`, el fallo de la última vez.
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_key: Mapped[str | None] = mapped_column(String(64))
+    summary_error: Mapped[str | None] = mapped_column(Text)
     uploaded_by: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

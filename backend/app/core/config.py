@@ -169,6 +169,11 @@ class Settings(BaseSettings):
     # Detecta en los PDF los encabezados numerados («4.2 Altas») y los guarda como sección
     # de los fragmentos (#74).
     indexing_pdf_headings: bool = True
+    # Resumen de cada documento generado por el modelo de lenguaje y añadido al texto de los
+    # vectores (#64). Desactivado por defecto: una llamada al modelo por documento. Sin
+    # modelo propio, el del chat.
+    indexing_document_summary: bool = False
+    indexing_summary_llm_model: str | None = None
 
     # --- Valores iniciales: documentos web (#78). Tiempo máximo de cada descarga y
     # dominios de los que se pueden añadir documentos (separados por comas; cada uno admite

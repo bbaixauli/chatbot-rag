@@ -223,6 +223,24 @@ describe('DocumentsPage', () => {
     expect(api.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
   })
 
+  it('muestra el resumen generado o por qué no se pudo generar (#64)', async () => {
+    documentsApi([
+      doc('1', 'a.md', { summary: 'Norma sobre el acceso a los sistemas.' }),
+      doc('2', 'b.md', { summary_error: 'El modelo no responde' }),
+    ])
+    renderApp('/admin/documents')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar: a.md' }))
+    expect(screen.getByRole('form', { name: 'Editar «a.md»' })).toHaveTextContent(
+      'Resumen generado: Norma sobre el acceso a los sistemas.',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Editar: b.md' }))
+    const form = screen.getByRole('form', { name: 'Editar «b.md»' })
+    expect(form).toHaveTextContent('No se pudo generar el resumen: El modelo no responde')
+    expect(form).not.toHaveTextContent('Resumen generado')
+  })
+
   it('filtra los documentos por categoría', async () => {
     documentsApi(
       [

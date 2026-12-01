@@ -251,6 +251,8 @@ export const t = {
           context_prefix:
             'Añadir el título, el fichero, la categoría y la sección del documento a cada fragmento',
           pdf_headings: 'Detectar los apartados numerados de los PDF',
+          document_summary: 'Resumir cada documento con el modelo de lenguaje',
+          summary_llm_model: 'Modelo para los resúmenes',
         },
         hints: {
           upload_max_mb: 'El proxy (CHATBOT_MAX_BODY_SIZE) debe admitir peticiones mayores.',
@@ -262,6 +264,9 @@ export const t = {
             'Solo para buscar: ayuda con preguntas que nombran el documento. El texto mostrado no cambia.',
           pdf_headings:
             'Encabezados como «4.2 Altas de usuarios»: las fuentes indican el apartado y se puede preguntar por él. Cambiarlo solo obliga a reindexar los PDF.',
+          document_summary:
+            'Una llamada al modelo por documento al indexarlo. El resumen se añade al título y la sección para buscar: ayuda con fragmentos que no nombran el tema. Si el modelo falla, el documento se indexa sin él y queda desactualizado.',
+          summary_llm_model: 'En el mismo servidor que el chat. Vacío: el modelo del chat.',
         },
       },
       rag: {
@@ -534,6 +539,8 @@ export const t = {
     edit: 'Editar',
     editing: (name: string) => `Editar «${name}»`,
     titleLabel: 'Título',
+    summaryLabel: 'Resumen generado',
+    summaryError: (error: string) => `No se pudo generar el resumen: ${error}`,
     fileLabel: (name: string) => `Fichero: ${name}`,
     titleFromFilename: 'Usar el nombre del fichero',
     categoryLabel: 'Categoría',

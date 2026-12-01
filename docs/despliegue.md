@@ -308,6 +308,30 @@ confunda con lo que se repite en todas las páginas. Cada paso se puede desactiv
   usuarios») y se puede preguntar por él (ver [Apartados citados en la
   pregunta](#apartados-citados-en-la-pregunta)). Activarlo o desactivarlo solo deja
   desactualizados los PDF.
+- **Resumen de cada documento** (`CHATBOT_INDEXING_DOCUMENT_SUMMARY`, **desactivado** por
+  defecto; requiere el anterior «Título del documento y sección»): al indexar un documento se
+  pide al modelo de lenguaje un resumen de una o dos frases (de qué trata, a quién se dirige
+  y para qué sirve) a partir de su principio (unos 12.000 caracteres), y se añade como
+  «Resumen: …» al texto con el que se calcula el vector de cada fragmento. Ayuda con los
+  fragmentos que no nombran el tema del documento («este procedimiento», tablas sueltas). Las
+  fuentes conservan el texto original y el resumen se ve al editar el documento en
+  *Documentos*.
+  - **Modelo:** el del chat, o el de **«Modelo para los resúmenes»**
+    (`CHATBOT_INDEXING_SUMMARY_LLM_MODEL`), en el mismo servidor; con temperatura 0.
+  - **Coste:** una llamada al modelo por documento al indexarlo (unos 3.000–4.000 tokens de
+    entrada). Con un servidor propio, como vLLM, no tiene coste por token, pero ocupa la GPU
+    mientras se indexa: conviene activarlo y reindexar fuera del horario de uso.
+  - **Reutilización:** el resumen se guarda en el documento con el contenido, el modelo y la
+    versión del prompt con que se generó; reindexarlo sin cambios no vuelve a llamar al
+    modelo. Desactivarlo conserva los resúmenes para cuando se vuelva a activar.
+  - **Si el modelo falla:** el documento se indexa sin resumen, queda desactualizado y
+    *Documentos* muestra el motivo al editarlo; **Reindexar desactualizados** lo reintenta.
+  - **Reindexar:** activarlo, desactivarlo o cambiar el modelo deja desactualizados todos los
+    documentos. `app.diagnose` compara con el resumen guardado y `app.evaluation`, con los
+    documentos de la aplicación, también lo usa (con `--documents` no se generan resúmenes).
+  - **Medirlo:** compara con `app.evaluation` el acierto antes y después de activarlo, con
+    preguntas sobre el contenido de los documentos. Si no mejora, desactívalo. (Un contexto
+    distinto para cada fragmento, más caro, queda para más adelante: #64.)
 
 Además, los fragmentos que parecen el índice del documento (tabla de contenidos) se marcan al
 indexar y la búsqueda multiplica su puntuación por el **peso de los fragmentos de índice**

@@ -58,6 +58,8 @@ function appConfig(): AppConfig {
           clean_toc_leaders: true,
           context_prefix: true,
           pdf_headings: true,
+          document_summary: false,
+          summary_llm_model: null,
         },
         {
           reindex_fields: [
@@ -68,6 +70,8 @@ function appConfig(): AppConfig {
             'clean_toc_leaders',
             'context_prefix',
             'pdf_headings',
+            'document_summary',
+            'summary_llm_model',
           ],
         },
       ),
@@ -203,7 +207,7 @@ describe('ConfigPage', () => {
     const rag = await section('Recuperación')
     expect(rag.getByLabelText('Usar los documentos para responder')).toBeChecked()
     expect(rag.getByText(/Guardado por ana/)).toBeInTheDocument()
-    expect((await section('Indexación')).getAllByText(/tendrás que reindexar/).length).toBe(7)
+    expect((await section('Indexación')).getAllByText(/tendrás que reindexar/).length).toBe(8)
     expect(document.title).toMatch(/^Configuración/)
   })
 
@@ -291,6 +295,27 @@ describe('ConfigPage', () => {
 
     expect(await tls.findByText('Cambios guardados.')).toBeInTheDocument()
     expect(sent).toEqual([{ group: 'tls', body: { ca_certs: pem, strict_x509: false } }])
+  })
+
+  it('resume cada documento con el modelo, con el contexto activado (#64)', async () => {
+    const { sent } = configApi()
+    renderApp('/admin/config')
+    const indexing = await section('Indexación')
+    const summary = indexing.getByLabelText('Resumir cada documento con el modelo de lenguaje')
+    const model = 'Modelo para los resúmenes'
+    expect(summary).not.toBeChecked()
+    expect(indexing.queryByLabelText(model)).toBeNull()
+
+    await userEvent.click(summary)
+    await userEvent.type(indexing.getByLabelText(model), 'qwen-mini')
+    await userEvent.click(indexing.getByRole('button', { name: 'Guardar' }))
+    expect(sent[0].body).toMatchObject({ document_summary: true, summary_llm_model: 'qwen-mini' })
+
+    // Sin el contexto en los vectores, el resumen no se usa: no se muestra.
+    await userEvent.click(
+      indexing.getByLabelText(/Añadir el título, el fichero, la categoría y la sección/),
+    )
+    expect(indexing.queryByLabelText('Resumir cada documento con el modelo de lenguaje')).toBeNull()
   })
 
   it('caracteres por token, automáticos o fijos, con la ventana configurada', async () => {

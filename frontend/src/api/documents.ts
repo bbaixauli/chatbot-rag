@@ -29,6 +29,9 @@ export interface DocumentItem {
   source_error?: string | null
   /** Comprobaciones seguidas en las que no se ha encontrado (se borra al llegar al límite). */
   source_not_found?: number
+  /** Resumen generado por el modelo (#64) y, si falló la última vez, el motivo. */
+  summary?: string | null
+  summary_error?: string | null
   /** Indexado con otro modelo, troceado, preprocesado, título o categoría. */
   outdated: boolean
 }
