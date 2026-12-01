@@ -45,9 +45,7 @@ from app.services.embeddings import EmbeddingError, Embeddings, build_embeddings
 from app.services.ingestion.parsers import ParseError, parse_document
 from app.services.ingestion.preprocess import (
     build_chunks,
-    document_label,
-    document_title,
-    embedding_text,
+    document_embedding_texts,
     looks_like_toc,
     preprocessing_signature,
 )
@@ -343,13 +341,13 @@ async def diagnose_document(
         report.notes.append(f"Solo se comprueban los {len(sample)} primeros fragmentos")
     # Texto con el que se calculó el vector (con el título, la categoría y la sección, si
     # procede): los que tenía el documento al indexarlo.
-    label = document_label(document.indexed_title or document.title, document.filename)
-    file = document_title(document.filename)
-    category = document.indexed_category
-    texts = [
-        embedding_text(chunk.text, label, chunk.heading, config.indexing, category, file)
-        for chunk in sample
-    ]
+    texts = document_embedding_texts(
+        sample,
+        document.indexed_title or document.title,
+        document.filename,
+        config.indexing,
+        document.indexed_category,
+    )
     try:
         # Uno a uno: el resultado no depende de cómo agrupe el servidor las peticiones.
         fresh = [await _embed_one(embeddings, text) for text in texts]

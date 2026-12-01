@@ -1,5 +1,6 @@
 import io
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -8,13 +9,14 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.runtime_config import RuntimeConfig
-from app.db.models import Document, DocumentStatus
+from app.db.models import Category, Document, DocumentStatus
 from app.evaluation import (
     CaseResult,
     ChunkConfig,
     EvaluationCase,
     ExpectedSource,
     RankedHit,
+    SourceDocument,
     _int_list,
     _thresholds,
     compute_metrics,
@@ -331,3 +333,82 @@ async def test_cli_without_preprocessing(tmp_path: Path) -> None:
     assert code == 0
     data = json.loads(output.read_text(encoding="utf-8"))
     assert (data["preprocessing"], data["toc_score_factor"]) == ("ninguno", 1.0)
+
+
+# --- Mismos vectores que la indexación (#118) ----------------------------------------------
+
+NORMA = "# Control de acceso lógico\n\nLas cuentas se bloquean tras cinco intentos fallidos."
+
+
+class _Reader:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    async def read(self, size: int = -1) -> bytes:
+        chunk, self.data = self.data[:size], self.data[size:]
+        return chunk
+
+
+@pytest.fixture
+def embedded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Textos con los que se calculan los vectores."""
+    texts: list[str] = []
+    original = FakeEmbeddings.embed
+
+    async def embed(self: FakeEmbeddings, batch: Sequence[str]) -> list[list[float]]:
+        texts.extend(batch)
+        return await original(self, batch)
+
+    monkeypatch.setattr(FakeEmbeddings, "embed", embed)
+    return texts
+
+
+async def _evaluated_texts(
+    app: FastAPI, documents: Sequence[SourceDocument], embedded: list[str]
+) -> list[str]:
+    indexing = app.state.config.current.indexing
+    embedded.clear()
+    await run_evaluation(
+        [EvaluationCase(pregunta="bloqueo de cuentas", esperado=[{"fichero": "x.md"}])],
+        documents,
+        [ChunkConfig(indexing.chunk_size_chars, indexing.chunk_overlap_chars)],
+        [3],
+        [0.0],
+        FakeEmbeddings(),
+        indexing=indexing,
+    )
+    return [text for text in embedded if text != "bloqueo de cuentas"]
+
+
+async def test_evaluation_embeds_like_the_indexing(
+    app: FastAPI, settings: Settings, embedded: list[str], tmp_path: Path
+) -> None:
+    async with app.state.sessionmaker() as session:
+        category = Category(name="Seguridad")
+        session.add(category)
+        await session.commit()
+    await app.state.documents.upload(
+        "NOR-013_control.md", _Reader(NORMA.encode()), "admin", category_id=category.id
+    )
+    await app.state.tasks.drain()
+    indexed = list(embedded)
+    # Con el título, el código del fichero y la categoría.
+    assert any(
+        "Control de acceso lógico" in t and "NOR-013" in t and "Seguridad" in t for t in indexed
+    )
+
+    # Documentos de la aplicación: su título y su categoría.
+    [document] = await documents_from_app(settings)
+    assert (document.title, document.category) == ("Control de acceso lógico", "Seguridad")
+    assert await _evaluated_texts(app, [document], embedded) == indexed
+
+    # Carpeta: el título de los metadatos, como al subirlo (sin categoría).
+    (tmp_path / "NOR-013_control.md").write_text(NORMA, encoding="utf-8")
+    (tmp_path / "sin-titulo.md").write_text("Solo texto, sin encabezado.", encoding="utf-8")
+    folder = documents_from_folder(tmp_path)
+    assert [(d.title, d.category) for d in folder] == [
+        ("Control de acceso lógico", None),
+        ("sin-titulo.md", None),
+    ]
+    from_folder = await _evaluated_texts(app, folder[:1], embedded)
+    assert from_folder == [text.replace("Categoría: Seguridad\n", "") for text in indexed]

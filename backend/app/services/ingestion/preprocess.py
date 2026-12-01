@@ -23,6 +23,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Protocol
 
 from app.core.runtime_config import IndexingConfig
 from app.db.models import DocumentKind
@@ -173,14 +174,42 @@ def embedding_text(
     return "\n".join(header) + "\n\n" + text
 
 
+class Fragment(Protocol):
+    """Fragmento con su texto y su sección (`Chunk` al indexar, `StoredChunk` del índice)."""
+
+    @property
+    def text(self) -> str: ...
+
+    @property
+    def heading(self) -> str | None: ...
+
+
 def embedding_texts(
-    chunks: Sequence[Chunk],
+    chunks: Sequence[Fragment],
     document: str,
     indexing: IndexingConfig,
     category: str | None = None,
     file: str | None = None,
 ) -> list[str]:
     return [embedding_text(c.text, document, c.heading, indexing, category, file) for c in chunks]
+
+
+def document_embedding_texts(
+    chunks: Sequence[Fragment],
+    title: str,
+    filename: str,
+    indexing: IndexingConfig,
+    category: str | None = None,
+) -> list[str]:
+    """Textos con los que se calculan los vectores de los fragmentos de un documento, a
+    partir de su título, su nombre de fichero y su categoría (#75).
+
+    La indexación, `app.diagnose` y `app.evaluation` deben usar esta misma función para que
+    sus vectores sean comparables (#118).
+    """
+    return embedding_texts(
+        chunks, document_label(title, filename), indexing, category, document_title(filename)
+    )
 
 
 def detects_headings(indexing: IndexingConfig, kind: str | None) -> bool:

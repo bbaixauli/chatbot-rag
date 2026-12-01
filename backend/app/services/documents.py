@@ -22,9 +22,7 @@ from app.services.embeddings import EmbeddingError, Embeddings
 from app.services.ingestion.parsers import ParseError, kind_for_filename, parse_document
 from app.services.ingestion.preprocess import (
     build_chunks,
-    document_label,
-    document_title,
-    embedding_texts,
+    document_embedding_texts,
     preprocessing_signature,
 )
 from app.services.ingestion.titles import extract_title
@@ -602,13 +600,7 @@ class DocumentService:
         try:
             sections = await asyncio.to_thread(parse_document, path, kind)
             chunks = build_chunks(sections, indexing, kind)
-            texts = embedding_texts(
-                chunks,
-                document_label(title, filename),
-                indexing,
-                category,
-                document_title(filename),
-            )
+            texts = document_embedding_texts(chunks, title, filename, indexing, category)
             vectors = await self._embeddings.embed(texts)
             # Se sustituyen los fragmentos sin dejar el documento fuera del índice en ningún
             # momento (importante al reindexar): primero se escriben y luego se borran los

@@ -32,7 +32,7 @@ from sqlalchemy import select
 
 from app.core.config import Settings, get_settings
 from app.core.runtime_config import IndexingConfig
-from app.db.models import Document, DocumentKind, DocumentStatus
+from app.db.models import Category, Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
 from app.services.condense import condense_question
 from app.services.documents import document_file_path
@@ -40,10 +40,10 @@ from app.services.embeddings import Embeddings, build_embeddings
 from app.services.ingestion.parsers import ParseError, kind_for_filename, parse_document
 from app.services.ingestion.preprocess import (
     build_chunks,
-    document_title,
-    embedding_texts,
+    document_embedding_texts,
     preprocessing_signature,
 )
+from app.services.ingestion.titles import extract_title
 from app.services.llm import ChatMessage, LLMClient, build_llm_client
 from app.services.rag import rank_hits
 from app.services.runtime_config import load_runtime_config
@@ -100,15 +100,20 @@ class SourceDocument:
     path: Path
     filename: str
     kind: DocumentKind
+    # Como en la aplicación (#75): van en el texto de los vectores (#118).
+    title: str = ""
+    category: str | None = None
 
 
 def documents_from_folder(folder: Path) -> list[SourceDocument]:
-    """Ficheros admitidos de una carpeta (no recursivo)."""
+    """Ficheros admitidos de una carpeta (no recursivo), con el título que tendrían al
+    subirlos: el de sus metadatos o, si no tienen uno válido, el nombre del fichero."""
     documents = []
     for path in sorted(folder.iterdir()):
         kind = kind_for_filename(path.name)
         if path.is_file() and kind is not None:
-            documents.append(SourceDocument(path, path.name, kind))
+            title = extract_title(path, kind) or path.name
+            documents.append(SourceDocument(path, path.name, kind, title))
     return documents
 
 
@@ -117,14 +122,20 @@ async def documents_from_app(settings: Settings) -> list[SourceDocument]:
     engine = build_engine(settings.resolved_database_url)
     try:
         async with build_sessionmaker(engine)() as session:
-            rows = await session.scalars(
-                select(Document).where(Document.status == DocumentStatus.READY.value)
+            rows = await session.execute(
+                select(Document, Category.name)
+                .outerjoin(Category, Category.id == Document.category_id)
+                .where(Document.status == DocumentStatus.READY.value)
             )
             documents = []
-            for row in rows:
+            for row, category in rows.all():
                 path = document_file_path(settings, row)
                 if path.is_file():
-                    documents.append(SourceDocument(path, row.filename, DocumentKind(row.kind)))
+                    documents.append(
+                        SourceDocument(
+                            path, row.filename, DocumentKind(row.kind), row.title, category
+                        )
+                    )
             return documents
     finally:
         await engine.dispose()
@@ -289,8 +300,15 @@ async def _build_index(
             progress(f"{label} documento {number}/{len(documents)}: omitido {document.filename}")
             continue
         chunks = build_chunks(sections, indexing, document.kind)
+        # Como al indexar en la aplicación: con el título, el fichero y la categoría (#118).
         vectors = await embeddings.embed(
-            embedding_texts(chunks, document_title(document.filename), indexing)
+            document_embedding_texts(
+                chunks,
+                document.title or document.filename,
+                document.filename,
+                indexing,
+                document.category,
+            )
         )
         await store.add(document.filename, document.filename, chunks, vectors)
         total += len(chunks)
