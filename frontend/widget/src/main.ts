@@ -42,9 +42,18 @@ export async function start(base: string): Promise<ChatWidget | null> {
     console.info('Chatbot: el widget no está disponible en esta web.', error)
     return null
   }
+  // Quitado (`stop`) mientras se cargaba la configuración: no se muestra.
+  if (window.__chatbotWidget !== 'cargando') return null
   document.body.append(widget.host)
   window.__chatbotWidget = widget
   return widget
+}
+
+/** Quita el widget de la página (vista previa de la administración). */
+export function stop(): void {
+  const current = window.__chatbotWidget
+  if (current instanceof ChatWidget) current.host.remove()
+  delete window.__chatbotWidget
 }
 
 function scriptSrc(): string | null {

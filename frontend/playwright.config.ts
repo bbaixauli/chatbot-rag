@@ -61,7 +61,7 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: /(chat-start|private-sessions|appearance|config|ldap-.*)\.spec\.ts/,
+      testIgnore: /(chat-start|private-sessions|appearance|config|widget|ldap-.*)\.spec\.ts/,
     },
     {
       // Cambia la configuración global del chat (mensaje inicial): se ejecuta después del
@@ -96,6 +96,14 @@ export default defineConfig({
       dependencies: ['chromium-appearance'],
     },
     {
+      // Widget para otras webs (#31): activa las sesiones privadas y el widget de la
+      // instancia principal. Va después de todos y los deja desactivados.
+      name: 'chromium-widget',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: /widget\.spec\.ts/,
+      dependencies: ['chromium-app-config'],
+    },
+    {
       // Instancia con LDAP (ver arriba): acceso anónimo.
       name: 'chromium-ldap',
       use: { ...devices['Desktop Chrome'], baseURL: `http://127.0.0.1:${LDAP_WEB_PORT}` },
@@ -113,5 +121,12 @@ export default defineConfig({
       CHATBOT_LDAP_TIMEOUT_SECONDS: '1',
     }),
     frontend(LDAP_WEB_PORT, LDAP_API_PORT),
+    {
+      // Web anfitriona del widget (#31), en otro origen: un puerto permitido y otro no.
+      command: 'node e2e/widget-host-server.mjs',
+      url: 'http://localhost:5199',
+      env: { CHATBOT_URL: `http://127.0.0.1:${WEB_PORT}`, PORTS: '5199,5198' },
+      reuseExistingServer: !process.env.CI,
+    },
   ],
 })

@@ -30,6 +30,7 @@ export const t = {
     dashboard: 'Cuadro de mando',
     audit: 'Auditoría',
     config: 'Configuración',
+    widget: 'Widget',
     logout: 'Cerrar sesión',
     anonymousSession:
       'Acceso anónimo: al cerrar sesión no podrás volver a ver estas conversaciones.',
@@ -119,6 +120,61 @@ export const t = {
       'Cada visitante tiene su propia sesión: solo ve sus conversaciones y deja de verlas al terminarla. Mientras esté activado, el historial compartido no se muestra (no se borra). Las conversaciones se conservan en el servidor para auditoría.',
     privateSessionsWarning:
       'Al desactivarlo se vuelve al historial compartido y las sesiones privadas abiertas se cierran.',
+  },
+  widget: {
+    title: 'Widget para otras webs',
+    description:
+      'Permite incluir el chat en otras webs de la organización con una línea de código. Se abre desde un botón flotante, sin historial de conversaciones, y cada visitante usa una sesión anónima propia.',
+    loadError: 'No se pudo cargar la configuración del widget.',
+    available: 'El widget está activo: funciona en las webs de los orígenes permitidos.',
+    unavailable: (reason: string) =>
+      `El widget no funciona ahora mismo: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.`,
+    accessLink: 'Configurar el acceso al chat',
+    accessRequiredLdap:
+      'El widget usa sesiones anónimas: necesita que esté permitido el acceso anónimo (Mensaje inicial → Acceso al chat).',
+    accessRequiredPrivate:
+      'El widget usa sesiones anónimas: necesita que estén activadas las sesiones privadas (Mensaje inicial → Acceso al chat).',
+    settingsTitle: 'Configuración',
+    enabledLabel: 'Activar el widget',
+    originsLabel: 'Orígenes permitidos',
+    originsHint:
+      'Webs que pueden incluir el widget, una por línea: con http:// o https:// y sin ruta (p. ej. https://www.organizacion.es). En cualquier otra web no se muestra.',
+    titleLabel: 'Título del panel',
+    buttonLabel: 'Texto del botón',
+    buttonHint:
+      'No se ve, pero lo leen los lectores de pantalla y aparece al pasar el ratón por el botón.',
+    positionLegend: 'Posición',
+    positionRight: 'Abajo a la derecha',
+    positionLeft: 'Abajo a la izquierda',
+    save: 'Guardar',
+    saving: 'Guardando…',
+    saved: 'Configuración guardada.',
+    saveError: 'No se pudo guardar la configuración.',
+    iconTitle: 'Icono del botón',
+    iconHint:
+      'SVG, PNG o WebP de hasta 512 KB, mejor cuadrado y de un solo color sobre fondo transparente.',
+    currentIcon: 'Icono actual',
+    defaultIcon: 'Se usa el icono por defecto.',
+    uploadIcon: 'Subir un icono',
+    deleteIcon: 'Usar el icono por defecto',
+    confirmDeleteIcon: '¿Quitar el icono y volver al icono por defecto?',
+    iconSaved: 'Icono actualizado.',
+    iconError: 'No se pudo cambiar el icono.',
+    snippetTitle: 'Código para incluir el widget',
+    snippetHint:
+      'Pégalo en las páginas de la web, antes de </body>. Usa la dirección con la que has entrado en la administración: si la web debe usar otra, cámbiala.',
+    snippetCsp:
+      'Si la web tiene una política de seguridad de contenidos (CSP), debe permitir esta dirección en script-src, connect-src e img-src. Si la web usa HTTPS, el chatbot también debe usarlo.',
+    copy: 'Copiar el código',
+    copied: 'Código copiado.',
+    copyError: 'No se pudo copiar: selecciona el código y cópialo.',
+    previewTitle: 'Vista previa',
+    previewHint:
+      'Muestra el widget en esta página con la configuración guardada. Las preguntas que hagas quedan registradas como del widget.',
+    previewUnavailable: 'La vista previa está disponible cuando el widget está activo.',
+    showPreview: 'Mostrar el widget en esta página',
+    hidePreview: 'Quitar el widget de esta página',
+    previewError: 'No se pudo mostrar el widget.',
   },
   config: {
     title: 'Configuración',

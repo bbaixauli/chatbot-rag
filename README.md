@@ -20,6 +20,7 @@ backend/
   tests/             Tests de pytest
 frontend/
   src/               SPA React + TypeScript (Vite, Tailwind)
+  widget/            Widget para incluir el chat en otras webs (TypeScript, sin frameworks)
   e2e/               Tests de interfaz con Playwright
   docker/            Configuración de nginx para la imagen
 docs/                Guía de despliegue
@@ -105,6 +106,29 @@ del grupo de administración LDAP administran la aplicación y los del grupo de 
 permitir además el acceso anónimo (*Mensaje inicial → Acceso al chat*): cada acceso anónimo
 solo ve sus conversaciones durante esa sesión, y se conservan para auditoría. Configuración y
 ejemplos en la [guía de despliegue](docs/despliegue.md#usuarios-con-ldap).
+
+### Widget para otras webs
+
+El chat se puede incluir en otras webs de la organización con una línea, que da
+*Administración → Widget*:
+
+```html
+<script src="https://chatbot.organizacion.es/widget/chatbot.js" async></script>
+```
+
+Aparece un botón flotante (con un icono configurable) que abre un panel de chat **sin historial
+de conversaciones**: el mensaje inicial, las preguntas sugeridas, la respuesta con sus fuentes y
+«Nueva conversación». La conversación sigue al navegar por la web y se pierde al cerrar la
+pestaña. Toma los colores y la letra de la apariencia y no se ve afectado por los estilos de la
+web (Shadow DOM). Es un script independiente, sin la interfaz del chat (unos 8 KB comprimido).
+
+Cada visitante usa una sesión anónima propia, así que el widget solo funciona si se permite el
+**acceso anónimo** (con LDAP) o están activadas las **sesiones privadas** (sin LDAP), en
+*Mensaje inicial → Acceso al chat*. Además hay que activarlo e indicar los **orígenes
+permitidos** (las webs que pueden usarlo, p. ej. `https://www.organizacion.es`): en cualquier
+otra no se muestra. La página indica si funciona y, si no, por qué, y tiene una vista previa.
+Sus preguntas aparecen en el cuadro de mando y la auditoría como acceso «widget». Requisitos de
+la web anfitriona (CSP, HTTPS) en la [guía de despliegue](docs/despliegue.md#widget-para-otras-webs).
 
 ### Mensaje inicial y preguntas sugeridas
 
@@ -442,7 +466,8 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 Los tests E2E levantan automáticamente backend (puerto 8001, con modelo simulado) y frontend
 (puerto 5174) con una carpeta de datos temporal. La primera vez instala el navegador con
 `npx playwright install chromium`. Los tests que cambian la configuración global del chat se
-ejecutan en un proyecto aparte, después del resto. Si en un equipo lento fallan por tiempo de
+ejecutan en un proyecto aparte, después del resto. Los del widget usan además una web
+anfitriona de prueba en otro origen (puertos 5199 y 5198, `e2e/widget-host-server.mjs`). Si en un equipo lento fallan por tiempo de
 espera al ejecutarse en paralelo, prueba con `npm run test:e2e -- --workers=1`.
 
 Los tests del backend usan un SQLite temporal por test. Con `CHATBOT_TEST_DATABASE_URL` usan

@@ -40,6 +40,18 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   return (await response.json()) as T
 }
 
+/** Sube un fichero (multipart, campo `file`). Los 422 traen en `message` un texto para mostrar. */
+export async function apiUpload<T>(path: string, file: File): Promise<T> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch(`${API_BASE}${path}`, { method: 'PUT', body })
+  if (!response.ok) {
+    const detail = await errorDetail(response)
+    throw new ApiError(response.status, detail ?? `PUT ${path} → ${response.status}`, detail)
+  }
+  return (await response.json()) as T
+}
+
 export const apiGet = <T>(path: string, init?: RequestInit) => apiRequest<T>(path, init)
 
 export interface HealthResponse {
