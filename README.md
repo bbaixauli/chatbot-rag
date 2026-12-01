@@ -307,6 +307,9 @@ Usa los modelos configurados en `.env` (p. ej. el de embeddings de LiteLLM). El 
 JSON con preguntas y la fuente esperada (`fichero` y, opcionalmente, `pagina` o `seccion`);
 las preguntas con `"esperado": []` no deberían recuperar nada, y las que tienen `historial`
 prueban la reformulación con `--condensar`. Ver [`backend/eval/ejemplo`](backend/eval/ejemplo).
+Los vectores se calculan igual que en la aplicación, con el título, el nombre del fichero y la
+categoría de cada documento: con los documentos subidos, los suyos; con `--documents`, el
+título de los metadatos de cada fichero (o su nombre) y sin categoría.
 
 El informe muestra, por configuración, el acierto@k, MRR, recall, precisión y falsos positivos,
 y recomienda el tamaño de fragmento, el solapamiento, el top-k y la puntuación mínima.
