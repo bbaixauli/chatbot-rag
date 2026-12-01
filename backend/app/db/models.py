@@ -246,6 +246,7 @@ class AccessKind(StrEnum):
     ANONYMOUS = "anonymous"  # acceso anónimo con LDAP
     PRIVATE = "private"  # sesión privada sin LDAP
     SHARED = "shared"  # historial compartido sin LDAP
+    WIDGET = "widget"  # widget incrustado en otra web (#31)
 
 
 class QuestionLog(Base):

@@ -8,7 +8,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api import admin, appearance, auth, categories, chat, conversations, documents, health
+from app.api import (
+    admin,
+    appearance,
+    auth,
+    categories,
+    chat,
+    conversations,
+    documents,
+    health,
+    widget,
+)
 from app.api import audit as audit_api
 from app.api import config as config_api
 from app.api import dashboard as dashboard_api
@@ -16,6 +26,7 @@ from app.core.config import APP_TITLE, Settings, get_settings
 from app.core.ldap_auth import ConfigurableLdap
 from app.core.logging import RequestContextMiddleware, configure_logging
 from app.core.rate_limit import RateLimiter
+from app.core.widget_cors import WidgetCorsMiddleware
 from app.db.session import DATABASE_NOT_READY, build_engine, build_sessionmaker
 from app.services import audit, dashboard, web_refresh
 from app.services.audit import AuditDeps
@@ -28,6 +39,7 @@ from app.services.rag import Retriever
 from app.services.runtime_config import ConfigStore
 from app.services.token_estimates import TokenCalibration
 from app.services.tokenizer import ConfigurableTokenizer
+from app.services.widget import WidgetSigner
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +121,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title=APP_TITLE, version=settings.version, lifespan=lifespan)
     app.state.settings = settings
     app.state.rate_limiter = RateLimiter()
+    # Tokens del widget y enlaces firmados de sus fuentes (#31).
+    app.state.widget_signer = WidgetSigner(settings.session_secret.get_secret_value())
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.session_secret.get_secret_value(),
@@ -117,6 +131,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_site="strict",
         https_only=settings.session_cookie_secure,
     )
+    # CORS solo para el widget (#31), con los orígenes permitidos en la administración.
+    app.add_middleware(WidgetCorsMiddleware, path_prefix=f"{API_PREFIX}/widget/")
     # El último middleware añadido es el más externo: el id de petición abarca todo.
     app.add_middleware(RequestContextMiddleware)
     for router in (
@@ -133,6 +149,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         appearance.public_router,
         dashboard_api.router,
         audit_api.router,
+        widget.public_router,
+        widget.router,
     ):
         app.include_router(router, prefix=API_PREFIX)
     return app

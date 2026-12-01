@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -97,6 +97,10 @@ def sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+# Enlace al original de un documento a partir de su id.
+FileLink = Callable[[str], str]
+
+
 def to_chat_messages(history: Sequence[Message]) -> list[ChatMessage]:
     """Convierte el historial guardado al formato del modelo."""
     return [
@@ -122,8 +126,10 @@ def select_sources(
     return [(s, False) for s in sources]
 
 
-def source_payload(source: ContextSource, cited: bool) -> dict[str, Any]:
-    return {
+def source_payload(
+    source: ContextSource, cited: bool, file_link: FileLink | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "number": source.number,
         "document_id": source.document_id,
         "filename": source.filename,
@@ -134,6 +140,10 @@ def source_payload(source: ContextSource, cited: bool) -> dict[str, Any]:
         "snippet": source.snippet,
         "cited": cited,
     }
+    if file_link is not None:
+        # Enlace al original que no depende de la sesión del chat (widget, #31).
+        payload["file_url"] = file_link(source.document_id)
+    return payload
 
 
 @dataclass(slots=True)
@@ -200,12 +210,13 @@ class ChatService:
         retriever: Retriever | None = None,
         calibration: TokenCalibration | None = None,
         tokenizer: ConfigurableTokenizer | None = None,
+        file_link: FileLink | None = None,
     ) -> None:
         """`config` es la configuración vigente al recibir la pregunta: se usa la misma de
         principio a fin aunque se cambie en la administración mientras tanto. `calibration`
         da los caracteres por token con los que se estima el prompt (#102); sin ella, 3,5.
         `tokenizer` cuenta el prompt con el tokenizador del servidor si está configurado
-        (#104)."""
+        (#104). `file_link` añade a cada fuente un enlace propio al original (widget, #31)."""
         self._sessionmaker = sessionmaker
         self._llm = llm
         self._settings = settings
@@ -214,6 +225,7 @@ class ChatService:
         self._calibration = calibration
         self._tokenizer = tokenizer
         self._tokens = TokenEstimator()
+        self._file_link = file_link
 
     async def prepare(
         self,
@@ -414,7 +426,9 @@ class ChatService:
             for source, cited in shown
         ]
         if shown:
-            yield sse_event("sources", {"sources": [source_payload(s, c) for s, c in shown]})
+            yield sse_event(
+                "sources", {"sources": [source_payload(s, c, self._file_link) for s, c in shown]}
+            )
         async with self._sessionmaker() as session:
             repo = ConversationRepository(session)
             conversation = await repo.get_for_user(prepared.conversation_id, prepared.user_id)
