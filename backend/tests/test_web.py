@@ -14,7 +14,7 @@ from pydantic import SecretStr
 from app.core.config import Settings
 from app.core.runtime_config import WebConfig
 from app.db.models import Document
-from app.services.web import WebError, WebFetcher, check_url
+from app.services.web import WebError, WebFetcher, check_url, page_title
 from tests.conftest import ScriptedLLM, parse_sse, race_after_sha256_check, set_config
 from tests.factories import pdf_bytes
 from tests.office_factories import make_docx
@@ -438,3 +438,61 @@ async def test_url_requests_are_validated(admin: AsyncClient, client: AsyncClien
     assert missing.status_code == 422
     await admin.delete("/api/v1/admin/session")
     assert (await client.post(URLS, json={"urls": ["https://intranet/a"]})).status_code == 401
+
+
+# --- Título de la página ---
+
+
+def _page(head: str = "", body: str = "") -> str:
+    return f"<html><head>{head}</head><body>{body}</body></html>"
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        # Un encabezado con «title» en la clase no se antepone al <title>.
+        (
+            _page(
+                "<title>Normativa de teletrabajo - Ayuntamiento de Ejemplo</title>",
+                "<main><h2>Normativa de teletrabajo</h2>"
+                '<aside><h3 class="card-title">Enlaces de interés</h3></aside></main>',
+            ),
+            "Normativa de teletrabajo",
+        ),
+        # Los metadatos de título tienen prioridad.
+        (
+            _page('<title>Inicio | Sede</title><meta property="og:title" content="Ayudas 2026">'),
+            "Ayudas 2026",
+        ),
+        (
+            _page('<meta name="DC.Title" content="Plan de igualdad"><title>x</title>'),
+            "Plan de igualdad",
+        ),
+        # El nombre del sitio, indicado en og:site_name, se quita aunque vaya delante.
+        (
+            _page(
+                '<meta property="og:site_name" content="Sede electrónica">'
+                "<title>Sede electrónica | Registro de entrada</title>"
+            ),
+            "Registro de entrada",
+        ),
+        # Sin og:site_name: la parte que coincide con el h1…
+        (
+            _page(
+                "<title>Intranet » Vacaciones y permisos</title>", "<h1>Vacaciones y permisos</h1>"
+            ),
+            "Vacaciones y permisos",
+        ),
+        # …o la primera.
+        (_page("<title>Política de gastos | Intranet</title>"), "Política de gastos"),
+        # Un guion dentro de una palabra no separa.
+        (_page("<title>Teletrabajo semi-presencial</title>"), "Teletrabajo semi-presencial"),
+        # Sin <title>: el único h1.
+        (_page(body='<h1>Guía rápida</h1><h3 class="title">Otra cosa</h3>'), "Guía rápida"),
+        # Un <title> genérico no sirve: el h1.
+        (_page("<title>Documento1</title>", "<h1>Memoria anual</h1>"), "Memoria anual"),
+        (_page(body="<p>Sin título</p>"), None),
+    ],
+)
+def test_page_title(html: str, expected: str | None) -> None:
+    assert page_title(html) == expected

@@ -20,9 +20,11 @@ import re
 import warnings
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
+from bs4 import BeautifulSoup
 
 with warnings.catch_warnings():
     # trafilatura importa urllib3, que avisa de que falta el soporte SOCKS (no se usa: las
@@ -262,11 +264,64 @@ def decode_html(download: Download) -> str:
         return download.body.decode("cp1252", errors="replace")
 
 
+# Separadores entre el título de la página y el nombre del sitio en `<title>`.
+_TITLE_SEPARATOR = re.compile(r"\s+[|\-\u2013\u2014\u00b7\u2022:\u00bb]\s+|\s*::\s*")
+_TITLE_METAS = (
+    {"property": "og:title"},
+    {"name": "twitter:title"},
+    {"name": re.compile(r"^dc(?:terms)?\.title$", re.IGNORECASE)},
+)
+_SITE_NAME_METAS = ({"property": "og:site_name"}, {"name": "application-name"})
+
+
+def _meta(soup: BeautifulSoup, attrs: dict[str, Any]) -> str | None:
+    tag = soup.find("meta", attrs=attrs)
+    content = tag.get("content") if tag is not None else None
+    return content if isinstance(content, str) else None
+
+
+def _same(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _without_site_name(title: str, site_names: list[str], h1: str | None) -> str:
+    """`<title>` sin el nombre del sitio («Normativa - Ayuntamiento» → «Normativa»)."""
+    parts = [part for part in _TITLE_SEPARATOR.split(title) if part.strip()]
+    if len(parts) < 2:
+        return title
+    if h1 is not None:
+        for part in parts:
+            if _same(part, h1):
+                return part
+    remaining = [part for part in parts if not any(_same(part, name) for name in site_names)]
+    if site_names and len(remaining) < len(parts):
+        return " - ".join(remaining) if remaining else title
+    return parts[0]
+
+
 def page_title(html: str) -> str | None:
-    """Título de la página: el de trafilatura (sin el nombre del sitio) o el de `<title>`."""
-    metadata = trafilatura.extract_metadata(html)
-    title = clean_title(metadata.title) if metadata is not None else None
-    return title or html_title(html)
+    """Título de la página, por este orden:
+
+    1. Sus metadatos de título (`og:title`, `twitter:title`, `DC.title`).
+    2. `<title>` sin el nombre del sitio: se quita el de `og:site_name` (o `application-name`);
+       si no lo indica, se toma la parte que coincide con el `<h1>` o, si no, la primera.
+    3. Su único `<h1>`.
+
+    No se usa la heurística de trafilatura, que antepone al `<title>` cualquier `h1`-`h3`
+    cuya clase contenga «title» (p. ej. el `<h3 class="card-title">` de un bloque lateral).
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    for attrs in _TITLE_METAS:
+        if title := clean_title(_meta(soup, attrs)):
+            return title
+    h1s = soup.find_all("h1")
+    h1 = clean_title(h1s[0].get_text(" ")) if len(h1s) == 1 else None
+    if soup.title is not None:
+        site_names = [name for attrs in _SITE_NAME_METAS if (name := _meta(soup, attrs))]
+        full = soup.title.get_text()
+        if title := clean_title(_without_site_name(full, site_names, h1)) or clean_title(full):
+            return title
+    return h1 or html_title(html)
 
 
 def html_to_markdown(html: str) -> str:
