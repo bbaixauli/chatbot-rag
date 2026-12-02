@@ -273,6 +273,33 @@ estricta (Missing Authority Key Identifier)»), y entonces se puede desactivar e
 Desactivarla **no** desactiva la verificación: se siguen comprobando la CA, la caducidad y el
 nombre del servidor. No hay ninguna opción para dejar de verificar los certificados.
 
+El error indica **qué servidor** presenta el certificado (nombre y puerto) y **quién lo emite**
+(«Lo emite «CN=…»»), para compararlo con las CA configuradas. En una descarga web que sigue
+redirecciones, el servidor es el del salto que falla: «El certificado del servidor
+sso.ejemplo.org:443 (al que redirige intranet.ejemplo.org:443)…». Así se ve si el problema es la
+web pedida, otro servidor al que redirige (p. ej. un SSO) o un proxy.
+
+**Proxy de salida con inspección TLS.** Si las conexiones salen por un proxy (`HTTPS_PROXY`,
+`HTTP_PROXY` o `ALL_PROXY` en el entorno de los contenedores del backend y los workers) y el
+servidor no está en `NO_PROXY`, el error lo avisa: «La conexión pasa por el proxy
+http://proxy.ejemplo.org:3128…». Un proxy que inspecciona TLS vuelve a firmar el tráfico con su
+propia CA, así que el emisor que muestra el error es la CA del proxy, no la del servidor (y por
+eso falla aunque la CA de la web esté configurada). Hay dos soluciones:
+
+- **Añadir la CA del proxy** en *Certificados de confianza*, junto a las demás, si las
+  conexiones deben pasar por él.
+- **Excluir el servidor del proxy** con `NO_PROXY` (nombres o dominios separados por comas;
+  `ejemplo.org` incluye sus subdominios), lo habitual para los servidores internos (modelo,
+  embeddings, intranet):
+
+  ```bash
+  NO_PROXY=localhost,127.0.0.1,.intranet.ejemplo.org,vllm.ejemplo.org
+  ```
+
+  Defínelo en el mismo entorno que `HTTPS_PROXY` y reinicia los contenedores.
+
+El usuario y la contraseña del proxy, si los lleva su dirección, no aparecen en los mensajes.
+
 Para ver qué identificadores de clave tiene el certificado de un servidor:
 
 ```bash
@@ -1145,7 +1172,7 @@ aceptar una falsificada). También se ejecuta en el CI.
 | `413 Request Entity Too Large` al subir | Aumenta `CHATBOT_MAX_BODY_SIZE` (y `client_max_body_size` en el proxy externo) |
 | El modelo dice que no tiene la información aunque el documento se envía | El servidor recorta el prompt: configura la [ventana de contexto](#ventana-de-contexto-del-modelo) y revisa el log («probablemente lo ha recortado») |
 | «No se pudo conectar con el modelo» | El contenedor no alcanza `CHATBOT_LLM_BASE_URL`. Si el servidor de IA está en el mismo equipo, usa su IP o `host.docker.internal`, no `localhost` |
-| «El certificado del servidor no es de una CA de confianza» o «no supera la comprobación X.509 estricta» | El servidor (web, modelo o embeddings) usa una CA propia: ver [Certificados de una CA propia](#certificados-de-una-ca-propia) |
+| «El certificado del servidor no es de una CA de confianza» o «no supera la comprobación X.509 estricta» | El servidor que indica el error (web, servidor al que redirige, modelo o embeddings) usa una CA propia, o la conexión pasa por un proxy que inspecciona TLS (el error lo avisa): ver [Certificados de una CA propia](#certificados-de-una-ca-propia) |
 | Las sesiones de administración se pierden al reiniciar (fuera de Docker) | Falta `CHATBOT_SESSION_SECRET` |
 | Todos los usuarios reciben `429` a la vez | Hay un proxy delante sin configurar `real_ip` (ver HTTPS) |
 | El modelo dice que los documentos no contienen la respuesta | Revisa el índice y la recuperación con `app.diagnose` (abajo) |

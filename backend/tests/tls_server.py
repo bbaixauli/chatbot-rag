@@ -2,11 +2,16 @@
 
 Como algunas CA corporativas, ni la CA ni el certificado del servidor tienen *Authority Key
 Identifier*: la comprobación X.509 estricta los rechaza. El servidor responde a una página
-web (GET) y a la API de embeddings de OpenAI (POST /v1/embeddings).
+web (GET), a una redirección (GET /redirige?a=<dirección>) y a la API de embeddings de OpenAI
+(POST /v1/embeddings). `connect_proxy` es un proxy de salida mínimo (CONNECT) para los tests del
+proxy (#126).
 """
 
 import datetime as dt
 import json
+import select
+import socket
+import socketserver
 import ssl
 import threading
 from collections.abc import Iterator
@@ -14,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -38,15 +44,15 @@ def _name(common_name: str) -> x509.Name:
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
 
 
-def _certificates(directory: Path) -> tuple[str, Path, Path]:
+def _certificates(directory: Path, ca_name: str) -> tuple[str, Path, Path]:
     """CA y certificado para localhost firmado por ella, ambos sin AKI."""
     now = dt.datetime.now(dt.UTC)
     validity = (now - dt.timedelta(days=1), now + dt.timedelta(days=30))
     ca_key = ec.generate_private_key(ec.SECP256R1())
     ca = (
         x509.CertificateBuilder()
-        .subject_name(_name("CA corporativa de prueba"))
-        .issuer_name(_name("CA corporativa de prueba"))
+        .subject_name(_name(ca_name))
+        .issuer_name(_name(ca_name))
         .public_key(ca_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(validity[0])
@@ -102,6 +108,14 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        url = urlsplit(self.path)
+        if url.path == "/redirige":
+            [target] = parse_qs(url.query)["a"]
+            self.send_response(302)
+            self.send_header("location", target)
+            self.send_header("content-length", "0")
+            self.end_headers()
+            return
         self._send(200, "text/html; charset=utf-8", PAGE.encode())
 
     def do_POST(self) -> None:
@@ -127,8 +141,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def tls_server(directory: Path) -> Iterator[TlsServer]:
-    ca_pem, cert_file, key_file = _certificates(directory)
+def tls_server(directory: Path, ca_name: str = "CA corporativa de prueba") -> Iterator[TlsServer]:
+    ca_pem, cert_file, key_file = _certificates(directory, ca_name)
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert_file, key_file)
@@ -137,6 +151,71 @@ def tls_server(directory: Path) -> Iterator[TlsServer]:
     thread.start()
     try:
         yield TlsServer(f"https://localhost:{server.server_address[1]}", ca_pem)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+# --- Proxy de salida ----------------------------------------------------------------------
+
+
+class _Tunnel(socketserver.BaseRequestHandler):
+    """Atiende un CONNECT y copia los datos en los dos sentidos (sin inspeccionar TLS)."""
+
+    server: "_ProxyServer"
+
+    def handle(self) -> None:
+        client: socket.socket = self.request
+        head = b""
+        while b"\r\n\r\n" not in head:
+            data = client.recv(4096)
+            if not data:
+                return
+            head += data
+        method, target, _ = head.split(b"\r\n", 1)[0].decode().split(" ", 2)
+        if method != "CONNECT":
+            client.sendall(b"HTTP/1.1 405 Method Not Allowed\r\ncontent-length: 0\r\n\r\n")
+            return
+        self.server.targets.append(target)
+        host, port = target.rsplit(":", 1)
+        with socket.create_connection((host, int(port))) as upstream:
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            sockets = [client, upstream]
+            while True:
+                readable, _, _ = select.select(sockets, [], [], 5)
+                if not readable:
+                    return
+                for source in readable:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    (upstream if source is client else client).sendall(data)
+
+
+class _ProxyServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Tunnel)
+        self.targets: list[str] = []
+
+
+@dataclass(frozen=True)
+class Proxy:
+    url: str
+    targets: list[str]
+
+
+@contextmanager
+def connect_proxy() -> Iterator[Proxy]:
+    """Proxy HTTP de salida que solo admite CONNECT; `targets` registra los destinos."""
+    server = _ProxyServer()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Proxy(f"http://127.0.0.1:{server.server_address[1]}", server.targets)
     finally:
         server.shutdown()
         server.server_close()
