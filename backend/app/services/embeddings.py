@@ -11,7 +11,7 @@ import openai
 from openai import AsyncOpenAI
 
 from app.core.runtime_config import ConfigSource, EmbeddingConfig, RuntimeConfig
-from app.core.tls import describe_certificate_error
+from app.core.tls import certificate_error
 from app.services.llm import api_key_value, http_client
 
 
@@ -43,8 +43,9 @@ class OpenAICompatibleEmbeddings:
             embeddings.api_key.get_secret_value() if embeddings.api_key else api_key_value(llm)
         )
         self._strict_x509 = config.tls.strict_x509
+        self._base_url = embeddings.base_url or llm.base_url
         self._client = client or AsyncOpenAI(
-            base_url=embeddings.base_url or llm.base_url,
+            base_url=self._base_url,
             api_key=api_key,
             timeout=llm.timeout_seconds,
             max_retries=llm.max_retries,
@@ -60,7 +61,8 @@ class OpenAICompatibleEmbeddings:
                 ordered = sorted(response.data, key=lambda item: item.index)
                 vectors.extend(item.embedding for item in ordered)
         except openai.OpenAIError as exc:
-            detail = describe_certificate_error(exc, self._strict_x509) or str(exc)
+            certificate = await certificate_error(exc, self._strict_x509, url=self._base_url)
+            detail = certificate or str(exc)
             raise EmbeddingError(f"Error del servicio de embeddings: {detail}") from exc
         if len(vectors) != len(texts):
             raise EmbeddingError(

@@ -33,7 +33,7 @@ with warnings.catch_warnings():
     import trafilatura
 
 from app.core.runtime_config import TlsConfig, WebConfig
-from app.core.tls import describe_certificate_error, ssl_context
+from app.core.tls import certificate_error, ssl_context
 from app.db.models import DocumentKind
 from app.services.ingestion.parsers import kind_for_filename, parse_html
 from app.services.ingestion.titles import clean_title, html_title
@@ -144,7 +144,7 @@ class WebFetcher:
                 f"El servidor no respondió a tiempo ({config.timeout_seconds} s)"
             ) from exc
         except httpx.HTTPError as exc:
-            certificate = describe_certificate_error(exc, tls.strict_x509)
+            certificate = await certificate_error(exc, tls.strict_x509, url=url, requested=url)
             if certificate:
                 raise WebError(certificate) from exc
             raise WebError(f"No se pudo conectar con el servidor: {_describe(exc)}") from exc

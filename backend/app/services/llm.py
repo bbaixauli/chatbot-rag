@@ -12,7 +12,7 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from app.core.runtime_config import ConfigSource, LlmConfig, TlsConfig
-from app.core.tls import describe_certificate_error, ssl_context
+from app.core.tls import certificate_error, ssl_context
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +96,7 @@ class OpenAICompatibleClient:
         self._model = config.model
         self._temperature = config.temperature
         self._strict_x509 = tls.strict_x509
+        self._base_url = config.base_url
         # Se pide el recuento de tokens (#73) salvo que el servidor no admita la opción.
         self._usage_supported = True
         self._client = client or AsyncOpenAI(
@@ -144,7 +145,8 @@ class OpenAICompatibleClient:
                     usage.prompt_tokens = chunk.usage.prompt_tokens
                     usage.completion_tokens = chunk.usage.completion_tokens
         except openai.OpenAIError as exc:
-            detail = describe_certificate_error(exc, self._strict_x509) or str(exc)
+            certificate = await certificate_error(exc, self._strict_x509, url=self._base_url)
+            detail = certificate or str(exc)
             raise LLMError(
                 f"Error del modelo de lenguaje ({type(exc).__name__}): {detail}",
                 user_message_for(exc),

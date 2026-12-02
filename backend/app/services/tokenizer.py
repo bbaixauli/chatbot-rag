@@ -22,7 +22,7 @@ from typing import Any, Protocol
 import httpx
 
 from app.core.runtime_config import ConfigSource, LlmConfig, TlsConfig
-from app.core.tls import describe_certificate_error, ssl_context
+from app.core.tls import certificate_error, ssl_context
 from app.services.llm import ChatMessage
 
 logger = logging.getLogger(__name__)
@@ -97,7 +97,8 @@ class VllmTokenizer:
                 f"{exc.response.text[:200]}"
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
-            detail = describe_certificate_error(exc, self._strict_x509) or str(exc)
+            certificate = await certificate_error(exc, self._strict_x509, url=self._endpoint)
+            detail = certificate or str(exc)
             raise TokenizerError(
                 f"No se pudo contar con el tokenizador ({self._endpoint}): "
                 f"{detail or type(exc).__name__}"
