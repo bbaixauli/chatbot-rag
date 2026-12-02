@@ -173,8 +173,9 @@ En *Administración → Documentos* se pueden añadir documentos por su **direcc
 una por línea). El servidor los descarga: de las **páginas HTML** se guarda solo el contenido
 principal, sin menús, cabeceras, pies ni avisos de cookies (con
 [trafilatura](https://trafilatura.readthedocs.io/)), en Markdown y con sus apartados; los PDF,
-Markdown y documentos de Office se guardan tal cual. El título es el de la página (sin el nombre
-del sitio) o el de los metadatos, y las **referencias del chat enlazan a la dirección
+Markdown y documentos de Office se guardan tal cual. El título de una página es el de sus
+metadatos (`og:title`…), o su `<title>` sin el nombre del sitio, o su único `<h1>`; el de los
+demás, el de sus metadatos. Las **referencias del chat enlazan a la dirección
 original** (los PDF, a la página citada). Reindexar no vuelve a descargar.
 
 Por seguridad, solo se admiten direcciones `http` y `https` sin usuario ni contraseña (no hay
