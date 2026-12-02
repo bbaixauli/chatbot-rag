@@ -644,9 +644,13 @@ introducidos se escapan antes de construir los filtros LDAP.
 Salvaguardas al guardar la configuración de usuarios:
 
 - Para activar LDAP o cambiar su conexión, el directorio tiene que responder con esos valores
-  (cuenta de servicio y base de usuarios); si no, no se guarda. **Probar conexión** hace la
-  misma comprobación sin guardar y, si se indica un usuario de prueba, comprueba también su
-  inicio de sesión y si es administrador.
+  (cuenta de servicio y base de usuarios); si no, no se guarda. Se comprueba lo mismo que
+  necesita el inicio de sesión: que la cuenta de servicio encuentra usuarios en la base con
+  el filtro configurado. No hace falta que pueda leer el objeto de la base en sí (en Active
+  Directory es habitual que solo tenga permiso sobre los usuarios). **Probar conexión** hace
+  la misma comprobación sin guardar y, si se indica un usuario de prueba, comprueba también
+  su inicio de sesión y si es administrador. Si falla, el motivo (con la respuesta del
+  servidor) aparece en pantalla y en el log del backend.
 - No se guarda una configuración con la que nadie podría entrar en la administración (sin
   cuenta local y sin grupo de administración LDAP).
 - Al cambiar de modo, las sesiones abiertas del modo anterior se cierran.
