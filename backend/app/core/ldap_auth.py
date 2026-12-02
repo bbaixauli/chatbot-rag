@@ -70,6 +70,23 @@ def build_server(config: UsersConfig, ca_file: Path | None = None) -> Server:
     return Server(config.ldap_url, tls=tls, connect_timeout=config.ldap_timeout_seconds)
 
 
+def _no_users_reason(config: UsersConfig, search_filter: str, result: dict[str, object]) -> str:
+    """Por qué la cuenta de servicio no encuentra usuarios, con la respuesta del servidor."""
+    base = config.ldap_user_base_dn
+    description = str(result.get("description") or "")
+    if description == "noSuchObject":
+        reason = f"No existe la base de usuarios «{base}» o la cuenta de servicio no tiene acceso"
+    else:
+        reason = (
+            f"La cuenta de servicio no encuentra ningún usuario en «{base}» con el filtro "
+            f"«{search_filter}»"
+        )
+    message = str(result.get("message") or "").strip()
+    if description and description != "success":
+        reason += f" (respuesta del servidor: {description}{f': {message}' if message else ''})"
+    return reason
+
+
 class LdapAuthenticator:
     """Valida credenciales y obtiene los datos del usuario."""
 
@@ -157,7 +174,12 @@ class LdapAuthenticator:
         return service
 
     def check_connection(self) -> str:
-        """Conecta con la cuenta de servicio y comprueba que existe la base de usuarios.
+        """Conecta con la cuenta de servicio y busca usuarios en la base, como el inicio de
+        sesión: con el filtro de usuarios, dentro de la base.
+
+        No se lee el objeto de la base en sí: en Active Directory es habitual que la cuenta de
+        servicio pueda leer los usuarios (objetos descendientes) pero no la propia OU, y el
+        inicio de sesión funciona igual.
 
         Devuelve una descripción del resultado; lanza `DirectoryUnavailableError` si falla.
         """
@@ -165,20 +187,23 @@ class LdapAuthenticator:
         try:
             service = self._service()
             try:
-                found = service.search(
-                    config.ldap_user_base_dn, "(objectClass=*)", BASE, attributes=[]
+                search_filter = config.ldap_user_filter.format(username="*")
+                service.search(
+                    config.ldap_user_base_dn, search_filter, SUBTREE, attributes=[], size_limit=1
                 )
-                if not found or not service.entries:
+                if not service.entries:
                     raise DirectoryUnavailableError(
-                        f"No existe la base de usuarios «{config.ldap_user_base_dn}» "
-                        "o la cuenta de servicio no puede leerla"
+                        _no_users_reason(config, search_filter, service.result or {})
                     )
             finally:
                 service.unbind()
         except (LDAPException, OSError) as exc:
             raise DirectoryUnavailableError(f"{type(exc).__name__}: {exc}") from exc
         account = config.ldap_bind_dn or "acceso anónimo"
-        return f"Conectado a {config.ldap_url} ({account}); base de usuarios encontrada"
+        return (
+            f"Conectado a {config.ldap_url} ({account}); base de usuarios encontrada, "
+            "con usuarios visibles para la cuenta de servicio"
+        )
 
     def _find_user(self, connection: Connection, username: str):  # type: ignore[no-untyped-def]
         config = self._config

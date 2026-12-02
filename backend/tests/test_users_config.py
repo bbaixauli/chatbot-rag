@@ -6,13 +6,15 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from ldap3 import MOCK_SYNC, OFFLINE_SLAPD_2_4, Connection, Server
 from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
-from app.core.ldap_auth import ConfigurableLdap, LdapAuthenticator
+from app.core.ldap_auth import ConfigurableLdap, DirectoryUnavailableError, LdapAuthenticator
 from app.core.runtime_config import RuntimeConfig, StaticConfig, UsersConfig
 from tests.ldap_fixtures import (
     ADMIN_GROUP,
+    ANA_DN,
     PASSWORDS,
     PEOPLE,
     SERVICE_DN,
@@ -93,6 +95,51 @@ def test_check_connection_with_the_mock_directory() -> None:
     assert "acceso anónimo" in mock_authenticator(anonymous).check_connection()
 
 
+def test_check_connection_does_not_need_to_read_the_base_object() -> None:
+    """Como en Active Directory con permisos solo sobre los usuarios: la OU no se puede leer,
+    pero sus usuarios sí. El inicio de sesión funciona, así que la comprobación también."""
+    server = Server("sin-permiso-en-la-ou", get_info=OFFLINE_SLAPD_2_4)
+    add = Connection(server, client_strategy=MOCK_SYNC).strategy.add_entry
+    add(
+        SERVICE_DN,
+        {"objectClass": "person", "cn": "chatbot", "sn": "s", "userPassword": "clave-servicio"},
+    )
+    add(
+        ANA_DN,
+        {
+            "objectClass": "inetOrgPerson",
+            "uid": "Ana",
+            "cn": "Ana",
+            "sn": "x",
+            "userPassword": PASSWORDS["ana"],
+        },
+    )
+    config = users_config(ldap_settings(Settings()))
+    authenticator = mock_authenticator(config, server)
+
+    assert "con usuarios visibles" in authenticator.check_connection()
+    assert authenticator.authenticate("ana", PASSWORDS["ana"]).id == "ana"
+
+
+def test_check_connection_explains_why_no_user_is_found() -> None:
+    config = users_config(ldap_settings(Settings()))
+    missing = config.model_copy(update={"ldap_user_base_dn": "ou=nada,dc=ejemplo,dc=org"})
+    with pytest.raises(DirectoryUnavailableError) as missing_error:
+        mock_authenticator(missing).check_connection()
+    assert str(missing_error.value).startswith(
+        "No existe la base de usuarios «ou=nada,dc=ejemplo,dc=org» o la cuenta de servicio no "
+        "tiene acceso (respuesta del servidor: noSuchObject"
+    )
+
+    no_match = config.model_copy(update={"ldap_user_filter": "(sAMAccountName={username})"})
+    with pytest.raises(DirectoryUnavailableError) as no_match_error:
+        mock_authenticator(no_match).check_connection()
+    assert str(no_match_error.value) == (
+        f"La cuenta de servicio no encuentra ningún usuario en «{PEOPLE}» con el filtro "
+        "«(sAMAccountName=*)»"
+    )
+
+
 # --- API, con la cuenta local de administración ---
 
 
@@ -167,7 +214,9 @@ async def test_disabling_ldap_keeps_the_local_account(app: FastAPI, admin: Async
     assert (await admin.get("/api/v1/auth/session")).json()["mode"] == "none"
 
 
-async def test_directory_connection_check(admin: AsyncClient) -> None:
+async def test_directory_connection_check(
+    admin: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
     ok = (await admin.post(f"{URL}/test", json=DIRECTORY)).json()
     assert ok["ok"] is True
     assert "base de usuarios encontrada" in ok["detail"]
@@ -191,6 +240,8 @@ async def test_directory_connection_check(admin: AsyncClient) -> None:
     down = await admin.post(f"{URL}/test", json={**DIRECTORY, "ldap_bind_password": "caducada"})
     assert down.json()["ok"] is False
     assert "No se puede conectar con el directorio" in down.json()["detail"]
+    # Queda en el log del backend, no solo en la pantalla.
+    assert "Prueba de conexión con el directorio fallida" in caplog.text
     # La prueba no guarda nada.
     assert (await admin.get("/api/v1/admin/config")).json()["groups"]["users"]["values"][
         "auth_mode"
@@ -200,8 +251,6 @@ async def test_directory_connection_check(admin: AsyncClient) -> None:
 async def test_directory_user_search_failure_is_reported(
     app: FastAPI, admin: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.core.ldap_auth import DirectoryUnavailableError
-
     def broken(self: LdapAuthenticator, username: str, password: str) -> Any:
         raise DirectoryUnavailableError("búsqueda rota")
 
@@ -212,7 +261,8 @@ async def test_directory_user_search_failure_is_reported(
     assert response.json() == {
         "ok": False,
         "detail": "Conectado a ldap://directorio.ejemplo.org "
-        f"({SERVICE_DN}); base de usuarios encontrada, pero falló la búsqueda del usuario: "
+        f"({SERVICE_DN}); base de usuarios encontrada, con usuarios visibles para la cuenta de "
+        "servicio, pero falló la búsqueda del usuario: "
         "búsqueda rota",
     }
 

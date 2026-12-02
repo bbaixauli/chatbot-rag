@@ -375,6 +375,11 @@ async def _check_users_change(
                 await _ldap(request).factory(candidate).check_connection_async()
         except (DirectoryUnavailableError, TimeoutError) as exc:
             detail = str(exc) or f"sin respuesta en {TEST_TIMEOUT_SECONDS:.0f} s"
+            logger.warning(
+                "No se guarda la configuración de usuarios: el directorio no responde (%s)",
+                detail,
+                extra={"ldap_url": candidate.ldap_url},
+            )
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"No se ha guardado: el directorio no responde con estos valores ({detail})",
@@ -399,6 +404,11 @@ async def _check_directory(
     try:
         detail = await authenticator.check_connection_async()
     except DirectoryUnavailableError as exc:
+        logger.warning(
+            "Prueba de conexión con el directorio fallida: %s",
+            exc,
+            extra={"ldap_url": config.ldap_url},
+        )
         return TestOut(ok=False, detail=f"No se puede conectar con el directorio: {exc}")
     if not username:
         return TestOut(ok=True, detail=detail)
@@ -410,6 +420,7 @@ async def _check_directory(
             detail=f"{detail}, pero el usuario «{username}» no existe o la contraseña no es válida",
         )
     except DirectoryUnavailableError as exc:
+        logger.warning("Prueba de inicio de sesión en el directorio fallida: %s", exc)
         return TestOut(ok=False, detail=f"{detail}, pero falló la búsqueda del usuario: {exc}")
     role = "es administrador" if user.is_admin else "no es administrador"
     return TestOut(
