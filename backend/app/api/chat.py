@@ -9,6 +9,7 @@ from app.api.deps import DbSession, RuntimeConfigDep, SettingsDep
 from app.api.schemas import ChatConfigOut, ChatRequest
 from app.core.auth import CurrentUserDep, access_kind, chat_session_id
 from app.core.rate_limit import ChatRateLimit, client_key
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.services.chat import ChatService, ConversationNotFoundError, Requester
 from app.services.chat_config import ChatConfig, ChatConfigRepository
 from app.services.llm import LLMClient
@@ -29,7 +30,7 @@ LLMDep = Annotated[LLMClient, Depends(get_llm)]
 @router.get("/chat/config", response_model=ChatConfigOut)
 async def get_chat_config(db: DbSession, _: CurrentUserDep) -> ChatConfig:
     """Mensaje inicial y preguntas sugeridas configurados en la administración."""
-    return await ChatConfigRepository(db).get()
+    return await ChatConfigRepository(db, DEFAULT_CHATBOT_ID).get()
 
 
 @router.post(

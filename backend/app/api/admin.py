@@ -22,7 +22,7 @@ from app.core.auth import (
 from app.core.config import Settings
 from app.core.rate_limit import LoginRateLimit
 from app.core.runtime_config import RuntimeConfig, UsersConfig
-from app.db.models import SystemPromptVersion
+from app.db.models import DEFAULT_CHATBOT_ID, SystemPromptVersion
 from app.services.access import AccessConfig, AccessRepository
 from app.services.chat_config import MAX_SUGGESTED_QUESTIONS, ChatConfig, ChatConfigRepository
 from app.services.prompts import PromptRepository
@@ -171,7 +171,9 @@ def _prompt_out(content: str, version: SystemPromptVersion | None) -> PromptOut:
 
 @router.get("/prompt", response_model=PromptOut)
 async def get_prompt(_: AdminDep, db: DbSession, settings: SettingsDep) -> PromptOut:
-    current = await PromptRepository(db, settings.default_system_prompt).current()
+    current = await PromptRepository(
+        db, settings.default_system_prompt, DEFAULT_CHATBOT_ID
+    ).current()
     return _prompt_out(current.content, current.version)
 
 
@@ -188,7 +190,7 @@ async def update_prompt(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "El prompt no puede estar vacío")
     if len(content) > config.chat.system_prompt_max_length:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "El prompt es demasiado largo")
-    version = await PromptRepository(db, settings.default_system_prompt).save(
+    version = await PromptRepository(db, settings.default_system_prompt, DEFAULT_CHATBOT_ID).save(
         content, admin.username
     )
     await db.commit()
@@ -199,7 +201,9 @@ async def update_prompt(
 async def list_prompt_versions(
     _: AdminDep, db: DbSession, settings: SettingsDep
 ) -> list[SystemPromptVersion]:
-    return await PromptRepository(db, settings.default_system_prompt).list_versions()
+    return await PromptRepository(
+        db, settings.default_system_prompt, DEFAULT_CHATBOT_ID
+    ).list_versions()
 
 
 @router.post("/prompt/versions/{version_id}/restore", response_model=PromptOut)
@@ -207,7 +211,7 @@ async def restore_prompt_version(
     version_id: int, admin: AdminDep, db: DbSession, settings: SettingsDep
 ) -> PromptOut:
     """Restaura una versión anterior creando una nueva versión con su contenido."""
-    repo = PromptRepository(db, settings.default_system_prompt)
+    repo = PromptRepository(db, settings.default_system_prompt, DEFAULT_CHATBOT_ID)
     old = await repo.get(version_id)
     if old is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Versión no encontrada")
@@ -218,7 +222,7 @@ async def restore_prompt_version(
 
 @router.get("/chat-config", response_model=ChatConfigOut)
 async def get_chat_config(_: AdminDep, db: DbSession) -> ChatConfig:
-    return await ChatConfigRepository(db).get()
+    return await ChatConfigRepository(db, DEFAULT_CHATBOT_ID).get()
 
 
 @router.put("/chat-config", response_model=ChatConfigOut)
@@ -236,7 +240,7 @@ async def update_chat_config(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Alguna pregunta sugerida es demasiado larga"
         )
-    saved = await ChatConfigRepository(db).save(
+    saved = await ChatConfigRepository(db, DEFAULT_CHATBOT_ID).save(
         ChatConfig(welcome_message=welcome, suggested_questions=questions), admin.username
     )
     await db.commit()

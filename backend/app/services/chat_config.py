@@ -4,9 +4,8 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AppSetting, utcnow
+from app.db.models import Chatbot, utcnow
 
-CHAT_CONFIG_KEY = "chat_welcome"
 MAX_SUGGESTED_QUESTIONS = 5
 
 
@@ -19,33 +18,28 @@ class ChatConfig:
 
 
 class ChatConfigRepository:
-    """Lectura y escritura de la configuración del inicio del chat."""
+    """Lectura y escritura de la configuración del inicio del chat de un chatbot."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, chatbot_id: int) -> None:
         self._session = session
+        self._chatbot_id = chatbot_id
 
     async def get(self) -> ChatConfig:
-        setting = await self._session.get(AppSetting, CHAT_CONFIG_KEY)
-        if setting is None:
+        chatbot = await self._session.get(Chatbot, self._chatbot_id)
+        if chatbot is None:
             return ChatConfig()
-        value = setting.value
-        questions = value.get("suggested_questions") or []
         return ChatConfig(
-            welcome_message=value.get("welcome_message") or None,
-            suggested_questions=[str(q) for q in questions][:MAX_SUGGESTED_QUESTIONS],
+            welcome_message=chatbot.welcome_message or None,
+            suggested_questions=[str(q) for q in chatbot.suggested_questions or []][
+                :MAX_SUGGESTED_QUESTIONS
+            ],
         )
 
     async def save(self, config: ChatConfig, author: str) -> ChatConfig:
-        value = {
-            "welcome_message": config.welcome_message,
-            "suggested_questions": list(config.suggested_questions),
-        }
-        setting = await self._session.get(AppSetting, CHAT_CONFIG_KEY)
-        if setting is None:
-            self._session.add(AppSetting(key=CHAT_CONFIG_KEY, value=value, updated_by=author))
-        else:
-            setting.value = value
-            setting.updated_by = author
-            setting.updated_at = utcnow()
+        chatbot = await self._session.get_one(Chatbot, self._chatbot_id)
+        chatbot.welcome_message = config.welcome_message
+        chatbot.suggested_questions = list(config.suggested_questions)
+        chatbot.updated_by = author
+        chatbot.updated_at = utcnow()
         await self._session.flush()
         return config

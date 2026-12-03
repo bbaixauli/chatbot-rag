@@ -25,12 +25,9 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import ANONYMOUS_SESSION_PREFIX
-from app.db.models import AppSetting, utcnow
+from app.db.models import Chatbot, utcnow
 from app.services.access import AccessConfig
 from app.services.appearance import Logo
-
-WIDGET_KEY = "widget"
-ICON_KEY = "widget_icon"
 
 # Duración de un token del widget: una visita larga a la web anfitriona. Al caducar, el
 # widget pide otro y empieza una conversación nueva.
@@ -176,53 +173,55 @@ def _to_json(config: WidgetConfig) -> dict[str, Any]:
 
 
 class WidgetRepository:
-    """Configuración e icono del widget (en `app_settings`: entran en las copias)."""
+    """Configuración e icono del widget de un chatbot."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, chatbot_id: int) -> None:
         self._session = session
+        self._chatbot_id = chatbot_id
 
     async def get(self) -> WidgetConfig:
-        setting = await self._session.get(AppSetting, WIDGET_KEY)
-        if setting is None:
+        chatbot = await self._session.get(Chatbot, self._chatbot_id)
+        if chatbot is None or chatbot.widget is None:
             return WidgetConfig()
         try:
-            return validate(setting.value)
+            return validate(chatbot.widget)
         except WidgetError:
             # Un valor guardado que ya no es válido deja el widget desactivado.
             return WidgetConfig()
 
     async def save(self, config: WidgetConfig, author: str) -> WidgetConfig:
-        await self._put(WIDGET_KEY, _to_json(config), author)
+        chatbot = await self._session.get_one(Chatbot, self._chatbot_id)
+        chatbot.widget = _to_json(config)
+        await self._touch(chatbot, author)
         return config
 
     async def get_icon(self) -> Logo | None:
-        setting = await self._session.get(AppSetting, ICON_KEY)
-        if setting is None:
+        chatbot = await self._session.get(Chatbot, self._chatbot_id)
+        if chatbot is None or chatbot.widget_icon is None:
             return None
-        value = setting.value
+        value = chatbot.widget_icon
         return Logo(content_type=value["content_type"], data=base64.b64decode(value["data"]))
 
     async def save_icon(self, icon: Logo, author: str) -> Logo:
-        value = {"content_type": icon.content_type, "data": base64.b64encode(icon.data).decode()}
-        await self._put(ICON_KEY, value, author)
+        chatbot = await self._session.get_one(Chatbot, self._chatbot_id)
+        chatbot.widget_icon = {
+            "content_type": icon.content_type,
+            "data": base64.b64encode(icon.data).decode(),
+        }
+        await self._touch(chatbot, author)
         return icon
 
     async def delete_icon(self) -> bool:
-        setting = await self._session.get(AppSetting, ICON_KEY)
-        if setting is None:
+        chatbot = await self._session.get(Chatbot, self._chatbot_id)
+        if chatbot is None or chatbot.widget_icon is None:
             return False
-        await self._session.delete(setting)
+        chatbot.widget_icon = None
         await self._session.flush()
         return True
 
-    async def _put(self, key: str, value: dict[str, Any], author: str) -> None:
-        setting = await self._session.get(AppSetting, key)
-        if setting is None:
-            self._session.add(AppSetting(key=key, value=value, updated_by=author))
-        else:
-            setting.value = value
-            setting.updated_by = author
-            setting.updated_at = utcnow()
+    async def _touch(self, chatbot: Chatbot, author: str) -> None:
+        chatbot.updated_by = author
+        chatbot.updated_at = utcnow()
         await self._session.flush()
 
 
