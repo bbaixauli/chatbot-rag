@@ -66,7 +66,7 @@ Notas:
   la vez: con varios workers, usa [PostgreSQL](#base-de-datos-postgresql). Para Qdrant o Redis
   externos, cambia `CHATBOT_QDRANT_URL` (y `CHATBOT_QDRANT_API_KEY`, solo con `https://`) y
   `CHATBOT_REDIS_URL`.
-- Las copias de seguridad funcionan igual. Al restaurar se vacía también la colección de Qdrant,
+- Las copias de seguridad funcionan igual. Al restaurar se vacían también las colecciones de Qdrant,
   y los workers reindexan los documentos.
 - `scripts/escalado-smoke.sh` comprueba este despliegue con dos workers.
 
@@ -756,7 +756,47 @@ Los colores, tipos de letra, logo y textos del pie se configuran en *Administrac
 Apariencia*. Los valores para el Ayuntamiento de Valladolid, según su manual de estilos para
 aplicaciones internas, están en [estilos-valladolid.md](estilos-valladolid.md).
 
+## Varios chatbots
+
+*Administración → Chatbots* permite crear varios chatbots (ver el
+[README](../README.md#varios-chatbots)). Los datos de una instalación anterior pasan al chatbot
+**predeterminado** (identificador `general`), que no se puede eliminar, y no hay que reindexar.
+
+Quién puede usar cada chatbot activado (se comprueba en cada petición):
+
+| Quién | Chatbots |
+|---|---|
+| Administradores | Todos |
+| Con cuenta de LDAP | Los que no tienen grupo y los de un grupo al que pertenece |
+| Acceso anónimo con LDAP | Los que lo permiten (*Mensaje inicial → Acceso al chat*) |
+| Sin LDAP | Los que no tienen grupo |
+
+- El **grupo** se indica con su DN (`cn=rrhh,ou=groups,dc=ejemplo,dc=org`). La pertenencia se
+  comprueba al iniciar sesión: los cambios en el directorio, o un grupo nuevo, se aplican al volver
+  a entrar. Desactivar un chatbot, quitarle el acceso anónimo o cambiarle el grupo tiene efecto al
+  momento.
+- Un chatbot con grupo no puede permitir además el acceso anónimo ni tener widget.
+- **Sin LDAP** no hay grupos que comprobar: un chatbot con grupo solo se puede usar mientras está
+  abierta la sesión de la cuenta local de administración.
+- Al perder el acceso a un chatbot dejan de verse sus conversaciones, pero se conservan.
+- Solo se puede **eliminar** un chatbot sin documentos ni conversaciones; si no, se desactiva. El
+  registro de preguntas conserva su título.
+- El **identificador** no se puede cambiar: está en las direcciones (`/b/rrhh`) y en el widget.
+
+Cada chatbot tiene su propia colección en el índice: el predeterminado, la de siempre; los demás,
+`<colección>__<número>`. En Qdrant, «Reindexar todo» (desde *Configuración*) y la restauración de
+copias borran todas las que tengan ese nombre: no lo uses para otras colecciones.
+*Reindexar todo* en *Documentos* es solo del chatbot elegido.
+
 ## Widget para otras webs
+
+Con [varios chatbots](#varios-chatbots), cada uno tiene su widget, con sus orígenes permitidos. El
+código que da la administración indica cuál; sin `data-chatbot`, es el predeterminado:
+
+```html
+<script src="https://chatbot.organizacion.es/widget/chatbot.js" data-chatbot="rrhh" async></script>
+```
+
 
 *Administración → Widget* activa el widget, fija los **orígenes permitidos** y da el código que
 se pega en las páginas de la web (antes de `</body>`):
@@ -1203,6 +1243,9 @@ docker compose exec backend python -m app.diagnose query "resúmeme el procedimi
 
 # ¿Recorta el servidor de embeddings los fragmentos largos?
 docker compose exec backend python -m app.diagnose index manual-empleado --truncation-check --max-chunks 10
+
+# Con varios chatbots, los de uno (`index` los revisa todos; `query` usa el predeterminado)
+docker compose exec backend python -m app.diagnose query "¿cuántos días hay?" --chatbot rrhh
 
 # ¿Es fiable la estimación del tamaño del prompt con cada modelo? (últimos 30 días)
 docker compose exec backend python -m app.diagnose tokens

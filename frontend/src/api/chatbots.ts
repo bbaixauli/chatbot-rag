@@ -24,13 +24,9 @@ export interface NewChatbot {
 
 export type ChatbotChanges = Partial<Omit<NewChatbot, 'slug'> & { enabled: boolean }>
 
-export const CHATBOTS_KEY = ['admin', 'chatbots'] as const
+export const ADMIN_CHATBOTS_KEY = ['admin', 'chatbots'] as const
 
-/** Añade a la ruta el chatbot (sin él, el servidor usa el predeterminado). */
-export function forChatbot(path: string, chatbot?: string): string {
-  if (!chatbot) return path
-  return `${path}${path.includes('?') ? '&' : '?'}chatbot=${encodeURIComponent(chatbot)}`
-}
+export { forChatbot } from './client'
 
 export const listAdminChatbots = () => apiGet<AdminChatbot[]>('/admin/chatbots')
 

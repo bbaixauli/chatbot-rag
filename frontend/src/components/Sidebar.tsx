@@ -8,6 +8,7 @@ import {
   type Conversation,
 } from '../api/client'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { newConversationPath, useChatbot } from '../hooks/useChatbot'
 import { t } from '../i18n/es'
 
 export const SIDEBAR_ID = 'historial'
@@ -20,9 +21,13 @@ export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNaviga
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { conversationId } = useParams()
+  const chatbot = useChatbot()
   const [editingId, setEditingId] = useState<string | null>(null)
 
-  const conversations = useQuery({ queryKey: ['conversations'], queryFn: listConversations })
+  const conversations = useQuery({
+    queryKey: ['conversations', chatbot.slug ?? null],
+    queryFn: () => listConversations(chatbot.slug),
+  })
 
   const rename = useMutation({
     mutationFn: ({ id, title }: { id: string; title: string }) => renameConversation(id, title),
@@ -33,7 +38,7 @@ export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNaviga
     mutationFn: (id: string) => deleteConversation(id),
     onSuccess: (_, id) => {
       queryClient.removeQueries({ queryKey: ['messages', id] })
-      if (id === conversationId) navigate('/')
+      if (id === conversationId) navigate(newConversationPath(chatbot))
       return queryClient.invalidateQueries({ queryKey: ['conversations'] })
     },
   })
@@ -55,7 +60,7 @@ export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNaviga
           type="button"
           onClick={() => {
             onNavigate?.()
-            navigate('/')
+            navigate(newConversationPath(chatbot))
           }}
           className="btn btn-secundario w-full"
         >
@@ -87,7 +92,7 @@ export function Sidebar({ open = false, onNavigate }: { open?: boolean; onNaviga
               ) : (
                 <>
                   <NavLink
-                    to={`/c/${conversation.id}`}
+                    to={`${chatbot.base}/c/${conversation.id}`}
                     onClick={onNavigate}
                     className="nav-item min-w-0 flex-1 text-sm"
                   >

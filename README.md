@@ -103,9 +103,21 @@ valores iniciales en `CHATBOT_AUTH_MODE` y `CHATBOT_LDAP_*`) cada usuario inicia
 cuenta del directorio (OpenLDAP o Active Directory) y solo ve sus conversaciones; los miembros
 del grupo de administración LDAP administran la aplicación y los del grupo de auditores
 (opcional; sin él, los administradores) acceden a la auditoría. Con LDAP, la administración puede
-permitir además el acceso anónimo (*Mensaje inicial → Acceso al chat*): cada acceso anónimo
+permitir además el acceso anónimo (*Mensaje inicial → Acceso al chat*, en cada chatbot): cada acceso anónimo
 solo ve sus conversaciones durante esa sesión, y se conservan para auditoría. Configuración y
 ejemplos en la [guía de despliegue](docs/despliegue.md#usuarios-con-ldap).
+
+### Varios chatbots
+
+En *Administración → Chatbots* se pueden crear varios chatbots en la misma aplicación. Cada uno
+tiene su título y descripción, prompt, documentos y categorías, mensaje inicial y preguntas
+sugeridas, acceso anónimo, widget y, opcionalmente, un grupo de LDAP. El modelo, los embeddings,
+la recuperación, los límites y la apariencia son comunes.
+
+Si se puede usar más de uno, al entrar se elige y se puede **cambiar de chatbot** en cualquier
+momento; cada uno tiene su historial. Con uno solo se entra directamente. Un documento pertenece
+a un solo chatbot: si hace falta en varios, se sube en cada uno. Quién puede usar cada uno, en la
+[guía de despliegue](docs/despliegue.md#varios-chatbots).
 
 ### Widget para otras webs
 

@@ -6,7 +6,7 @@ import {
   saveAccessConfig,
   saveChatConfig,
 } from '../../api/admin'
-import { CHATBOTS_KEY } from '../../api/chatbots'
+import { ADMIN_CHATBOTS_KEY } from '../../api/chatbots'
 import { ApiError, type ChatConfig } from '../../api/client'
 import { APP_CONFIG_KEY, configNumber, getAppConfig } from '../../api/config'
 import { usePageTitle } from '../../hooks/usePageTitle'
@@ -83,7 +83,7 @@ function AccessSection() {
       queryClient.setQueryData(accessKey, data)
       // Las sesiones privadas son de toda la aplicación.
       void queryClient.invalidateQueries({ queryKey: ACCESS_KEY })
-      void queryClient.invalidateQueries({ queryKey: CHATBOTS_KEY })
+      void queryClient.invalidateQueries({ queryKey: ADMIN_CHATBOTS_KEY })
       // El chat (o el login) vuelve a consultar cómo se accede.
       void queryClient.invalidateQueries({ queryKey: AUTH_SESSION_KEY })
       // El widget depende del acceso anónimo (#31).

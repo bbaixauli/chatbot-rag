@@ -8,6 +8,7 @@ import {
   MAX_SCOPE_DOCUMENTS,
   type SearchScope,
 } from '../api/client'
+import { useChatbot } from '../hooks/useChatbot'
 import { t } from '../i18n/es'
 
 interface Props {
@@ -33,6 +34,7 @@ interface CategoryOption {
  * sus documentos de cada momento).
  */
 export function ScopePicker({ selected, onChange, disabled = false, error }: Props) {
+  const { slug } = useChatbot()
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
@@ -42,8 +44,8 @@ export function ScopePicker({ selected, onChange, disabled = false, error }: Pro
 
   // La lista solo hace falta al elegir o para mostrar los nombres de los elegidos.
   const documents = useQuery({
-    queryKey: ['indexed-documents'],
-    queryFn: listIndexedDocuments,
+    queryKey: ['indexed-documents', slug ?? null],
+    queryFn: () => listIndexedDocuments(slug),
     enabled: open || isLimited(selected),
     staleTime: 60_000,
   })

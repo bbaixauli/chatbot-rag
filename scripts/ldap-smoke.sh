@@ -135,6 +135,24 @@ curl -fsS -b "$WORK/anon1" "$BASE/api/v1/conversations" | grep -q 'Pregunta anon
 [ "$(code -b "$WORK/anon2" "$BASE/api/v1/conversations")" = 401 ] \
   || fail "la sesión anónima sigue abierta tras desactivar el check"
 
+step "Chatbot de un grupo: solo lo usan sus miembros y los administradores"
+[ "$(code -b "$WORK/anaadm" -X POST -H 'Content-Type: application/json' \
+  -d '{"slug":"rrhh","title":"RRHH","ldap_group_dn":"cn=rrhh,ou=groups,dc=ejemplo,dc=org"}' \
+  "$BASE/api/v1/admin/chatbots")" = 201 ] || fail "ana no pudo crear el chatbot"
+# La pertenencia se comprueba al entrar: la sesión abierta de luis aún no lo ve.
+[ "$(code -b "$WORK/luis" "$BASE/api/v1/chat/config?chatbot=rrhh")" = 404 ] \
+  || fail "luis usa el chatbot sin volver a entrar"
+[ "$(login luis2 auth/session luis clave-luis)" = 200 ] || fail "luis no pudo volver a entrar"
+[ "$(code -b "$WORK/luis2" "$BASE/api/v1/chat/config?chatbot=rrhh")" = 200 ] \
+  || fail "luis (miembro) no puede usar el chatbot"
+[ "$(code -b "$WORK/anaadm" "$BASE/api/v1/chat/config?chatbot=rrhh")" = 200 ] \
+  || fail "ana (administradora) no puede usar el chatbot"
+[ "$(code -b "$WORK/anaadm" -X PATCH -H 'Content-Type: application/json' \
+  -d '{"ldap_group_dn":"cn=chatbot-admins,ou=groups,dc=ejemplo,dc=org"}' \
+  "$BASE/api/v1/admin/chatbots/rrhh")" = 200 ] || fail "ana no pudo cambiar el grupo"
+[ "$(code -b "$WORK/luis2" "$BASE/api/v1/chat/config?chatbot=rrhh")" = 404 ] \
+  || fail "luis sigue usando el chatbot tras cambiar su grupo"
+
 step "Si el directorio no responde, se informa sin bloquear las sesiones abiertas"
 compose stop ldap >/dev/null 2>&1
 [ "$(login x auth/session ana clave-ana)" = 503 ] || fail "se esperaba 503 sin directorio"

@@ -17,6 +17,7 @@ import { Composer } from '../components/Composer'
 import { MessageBubble } from '../components/MessageBubble'
 import { ScopePicker } from '../components/ScopePicker'
 import { useChat } from '../hooks/useChat'
+import { useChatbot } from '../hooks/useChatbot'
 import { useAppearance } from '../hooks/useAppearance'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { t } from '../i18n/es'
@@ -24,6 +25,7 @@ import { t } from '../i18n/es'
 export function ChatPage() {
   const { conversationId = null } = useParams()
   const navigate = useNavigate()
+  const { slug, base } = useChatbot()
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const messages = useQuery({
@@ -34,14 +36,21 @@ export function ChatPage() {
 
   // Si no se puede cargar, el chat funciona igual sin mensaje inicial ni sugerencias.
   const chatConfig = useQuery({
-    queryKey: ['chat-config'],
-    queryFn: getChatConfig,
+    queryKey: ['chat-config', slug ?? null],
+    queryFn: () => getChatConfig(slug),
     staleTime: 60_000,
   })
   const welcome = chatConfig.data?.welcome_message ?? null
 
-  const onConversationCreated = useCallback((id: string) => navigate(`/c/${id}`), [navigate])
-  const { send, pending, error, isStreaming } = useChat({ conversationId, onConversationCreated })
+  const onConversationCreated = useCallback(
+    (id: string) => navigate(`${base}/c/${id}`),
+    [base, navigate],
+  )
+  const { send, pending, error, isStreaming } = useChat({
+    conversationId,
+    chatbot: slug,
+    onConversationCreated,
+  })
 
   const pendingFrom = pending?.userMessageId
   const history = (conversationId ? (messages.data ?? []) : []).filter(
@@ -52,8 +61,12 @@ export function ChatPage() {
     bottomRef.current?.scrollIntoView?.({ block: 'end' })
   }, [history.length, pending?.answer])
 
+  const conversationsKey = ['conversations', slug ?? null]
   // Un único h1 por página: el título de la conversación (o «Nueva conversación»).
-  const conversations = useQuery({ queryKey: ['conversations'], queryFn: listConversations })
+  const conversations = useQuery({
+    queryKey: conversationsKey,
+    queryFn: () => listConversations(slug),
+  })
   const conversation = conversations.data?.find((c) => c.id === conversationId)
   const title = conversationId
     ? (conversation?.title ?? t.chat.conversation)
@@ -74,7 +87,7 @@ export function ChatPage() {
     mutationFn: ({ id, scope }: { id: string; scope: SearchScope }) =>
       updateConversationScope(id, scope),
     onMutate: ({ id, scope }) => {
-      queryClient.setQueryData<Conversation[]>(['conversations'], (list) =>
+      queryClient.setQueryData<Conversation[]>(conversationsKey, (list) =>
         list?.map((c) =>
           c.id === id
             ? { ...c, document_ids: scope.documentIds, category_ids: scope.categoryIds }
