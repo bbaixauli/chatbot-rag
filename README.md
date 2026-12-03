@@ -225,6 +225,11 @@ configuración de indexación). Por eso, al cambiar el título o la categoría d
 renombrar o eliminar su categoría, queda **desactualizado**: se marca en la lista y se reindexa
 con **Reindexar desactualizados**.
 
+Si **falla la reindexación** de un documento ya indexado (p. ej. no responde el servicio de
+embeddings), se sigue buscando en su versión anterior: la lista muestra el error y el documento
+queda desactualizado. Solo sale del índice si ya no se puede leer el original (o si se había
+vaciado con **Reindexar todo**).
+
 ### Embeddings
 
 Los documentos se trocean y se indexan en ChromaDB (`data/chroma`) con el modelo de embeddings
