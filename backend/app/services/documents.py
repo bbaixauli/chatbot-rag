@@ -9,9 +9,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Protocol
+from typing import Any, Protocol
+from weakref import WeakValueDictionary
 
-from sqlalchemy import ColumnElement, and_, case, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -106,7 +107,7 @@ class IndexStats:
     chunks: int
     by_status: dict[str, int]
     # Documentos indexados con otro modelo de embeddings, otro troceado, otro preprocesado
-    # u otro título o categoría que los vigentes.
+    # u otro título o categoría que los vigentes, o cuya última reindexación falló.
     outdated: int
 
 
@@ -180,6 +181,8 @@ class DocumentService:
         self._embeddings = embeddings
         self._store = vector_store
         self._tasks = tasks
+        # Un trabajo a la vez por documento en este proceso (ver `process`).
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         tasks.register(INDEX_DOCUMENT, self.process)
         tasks.register(REFRESH_DOCUMENT, self.refresh)
 
@@ -574,14 +577,47 @@ class DocumentService:
         await self._tasks.enqueue(INDEX_DOCUMENT, document_id, _request_version(requested_at))
 
     async def process(self, document_id: str) -> None:
-        """Extrae, trocea, calcula embeddings e indexa un documento."""
+        """Extrae, trocea, calcula embeddings e indexa un documento.
+
+        Puede haber varios trabajos del mismo documento (p. ej. se pide reindexarlo mientras
+        se indexa). En un proceso se ejecutan de uno en uno; entre workers, cada trabajo
+        marca el documento al empezar (`updated_at`) y, si otro trabajo u otra petición lo ha
+        marcado después, no escribe su resultado: el último en empezar es el que vale.
+
+        Si falla, se conserva en el índice la versión anterior (si la hay), con el error a la
+        vista y el documento desactualizado; salvo que no se pueda leer el original.
+        """
+        lock = self._locks.setdefault(document_id, asyncio.Lock())
+        async with lock:
+            await self._process(document_id)
+
+    async def _is_current(self, document_id: str, claim: datetime) -> bool:
+        """Si nadie ha vuelto a pedir ni empezado a indexar el documento (ni se ha borrado)."""
+        async with self._sessionmaker() as session:
+            updated_at = await session.scalar(
+                select(Document.updated_at).where(Document.id == document_id)
+            )
+        return updated_at is not None and _as_utc(updated_at) == claim
+
+    async def _remove_chunks(self, document_id: str) -> None:
+        """Quita el documento del índice; si no responde, el trabajo termina igualmente."""
+        try:
+            await self._store.delete_document(document_id)
+        except Exception:
+            logger.warning("No se pudo quitar %s del índice", document_id, exc_info=True)
+
+    async def _process(self, document_id: str) -> None:
         async with self._sessionmaker() as session:
             document = await session.get(Document, document_id)
             if document is None:
                 return
             document.status = DocumentStatus.PROCESSING.value
             document.error = None
-            document.updated_at = utcnow()
+            claim = _next_request_time(document.updated_at)
+            document.updated_at = claim
+            # `chunk_count` es 0 si no hay versión anterior en el índice (nuevo, con error o
+            # tras vaciarlo).
+            indexed_before = document.chunk_count > 0
             await session.commit()
             path, kind, filename, title = (
                 self.file_path(document),
@@ -604,6 +640,7 @@ class DocumentService:
 
         chunk_count = 0
         error: str | None = None
+        unreadable = False
         config = self._config.current
         indexing = config.indexing
         model_name = self._embeddings.model_name
@@ -620,44 +657,74 @@ class DocumentService:
                 )
             texts = document_embedding_texts(chunks, title, filename, indexing, category, summary)
             vectors = await self._embeddings.embed(texts)
+            # Calcularlos puede tardar minutos: se comprueba justo antes de escribir.
+            if not await self._is_current(document_id, claim):
+                logger.info("Indexación de %s descartada: hay otra posterior", document_id)
+                return
             # Se sustituyen los fragmentos sin dejar el documento fuera del índice en ningún
             # momento (importante al reindexar): primero se escriben y luego se borran los
             # que sobran de la versión anterior.
             await self._store.add(document_id, filename, chunks, vectors)
             await self._store.delete_chunks_from(document_id, len(chunks))
             chunk_count = len(chunks)
-        except (ParseError, EmbeddingError, VectorStoreError) as exc:
+        except ParseError as exc:
+            error, unreadable = str(exc), True
+        except (EmbeddingError, VectorStoreError) as exc:
             error = str(exc)
         except Exception:
             logger.exception("Error inesperado indexando %s", document_id)
             error = "Error inesperado al procesar el documento"
 
-        if error:
-            await self._store.delete_document(document_id)
+        values: dict[str, Any] = {"updated_at": _next_request_time(claim), "error": error}
+        if error is None:
+            values |= {
+                "status": DocumentStatus.READY.value,
+                "chunk_count": chunk_count,
+                "embedding_model": model_name,
+                "chunk_size_chars": indexing.chunk_size_chars,
+                "chunk_overlap_chars": indexing.chunk_overlap_chars,
+                "preprocessing": preprocessing_signature(
+                    indexing, kind, summarizer if summary else None
+                ),
+                "indexed_title": title,
+                "indexed_category": category,
+                # Sin resumen activado se conserva el guardado: sirve si se vuelve a activar.
+                "summary_error": summary_error,
+            }
+            if summary:
+                values |= {"summary": summary, "summary_key": key}
+        elif indexed_before and not unreadable:
+            # Se sigue buscando en la versión anterior: se conservan los datos con que se
+            # indexó. Con `error`, cuenta como desactualizado (ver `_outdated`).
+            values["status"] = DocumentStatus.READY.value
+        else:
+            values |= {
+                "status": DocumentStatus.ERROR.value,
+                "chunk_count": 0,
+                "embedding_model": None,
+                "chunk_size_chars": None,
+                "chunk_overlap_chars": None,
+                "preprocessing": None,
+                "indexed_title": None,
+                "indexed_category": None,
+                "summary_error": summary_error,
+            }
+            if await self._is_current(document_id, claim):
+                await self._remove_chunks(document_id)
         async with self._sessionmaker() as session:
-            document = await session.get(Document, document_id)
-            if document is None:  # borrado mientras se procesaba
-                await self._store.delete_document(document_id)
-                return
-            document.status = (DocumentStatus.ERROR if error else DocumentStatus.READY).value
-            document.error = error
-            document.chunk_count = chunk_count
-            document.embedding_model = None if error else model_name
-            document.chunk_size_chars = None if error else indexing.chunk_size_chars
-            document.chunk_overlap_chars = None if error else indexing.chunk_overlap_chars
-            document.preprocessing = (
-                None
-                if error
-                else preprocessing_signature(indexing, kind, summarizer if summary else None)
+            # Solo si sigue siendo el último trabajo: en una sola sentencia, para no pisar una
+            # petición hecha entre la comprobación y el guardado.
+            saved = await session.scalar(
+                update(Document)
+                .where(Document.id == document_id, Document.updated_at == claim)
+                .values(**values)
+                .returning(Document.id)
+                .execution_options(synchronize_session=False)
             )
-            if summary and not error:
-                document.summary, document.summary_key = summary, key
-            # Sin resumen activado se conserva el guardado: sirve si se vuelve a activar.
-            document.summary_error = summary_error
-            document.indexed_title = None if error else title
-            document.indexed_category = None if error else category
-            document.updated_at = utcnow()
             await session.commit()
+            exists = saved is not None or await session.get(Document, document_id) is not None
+        if not exists:  # borrado mientras se procesaba
+            await self._remove_chunks(document_id)
 
     @staticmethod
     async def _summary(
@@ -750,6 +817,10 @@ class DocumentService:
         terminen, el chat responde sin esos documentos.
         """
         await self._store.reset()
+        async with self._sessionmaker() as session:
+            # Ya no hay versión anterior que conservar si falla la indexación.
+            await session.execute(update(Document).values(chunk_count=0))
+            await session.commit()
         documents = await self.list()
         for document in documents:
             await self.reindex(document.id)
@@ -796,6 +867,8 @@ class DocumentService:
         # Con el resumen activado (#64), su modelo y prompt también cuentan.
         summarizer = summary_model(self._config.current.replace_group("indexing", indexing))
         changed = [
+            # Indexado, pero falló la última reindexación: se busca en la versión anterior.
+            Document.error.is_not(None),
             Document.embedding_model.is_distinct_from(model_name),
             Document.chunk_size_chars != indexing.chunk_size_chars,
             Document.chunk_overlap_chars != indexing.chunk_overlap_chars,
