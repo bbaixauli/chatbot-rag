@@ -468,6 +468,7 @@ async def test_exports(app: FastAPI, admin_client: AsyncClient) -> None:
         "Error del modelo",
         "1",
         "Sí",
+        "",
     ]
     assert rows[3] == [
         "01/04/2026 09:00:00",
@@ -478,6 +479,7 @@ async def test_exports(app: FastAPI, admin_client: AsyncClient) -> None:
         "Respondida",
         "1",
         "No",
+        "",
     ]
 
     xlsx = await admin_client.get("/api/v1/admin/dashboard/questions.xlsx", params=params)

@@ -22,6 +22,19 @@ describe('WidgetClient', () => {
     expect(calls[0].init?.credentials).toBe('omit')
   })
 
+  it('indica el chatbot en todas las peticiones', async () => {
+    const { calls } = mockFetch({
+      'GET /config?chatbot=rrhh': () => json(config()),
+      'POST /session?chatbot=rrhh': () => json({ token: 't', expires_in: 1 }),
+      'POST /chat?chatbot=rrhh': () => sse([['done', { message_id: 1 }]]),
+    })
+    const client = new WidgetClient(BASE, Date.now, 'rrhh')
+    await client.config()
+    const session = await client.newSession()
+    for await (const e of client.chat(session, 'hola', null)) expect(e.event).toBe('done')
+    expect(calls).toHaveLength(3)
+  })
+
   it('las sesiones caducan según expires_in, con margen', async () => {
     mockFetch({ 'POST /session': () => json({ token: 't', expires_in: 3600 }) })
     let now = 1_000

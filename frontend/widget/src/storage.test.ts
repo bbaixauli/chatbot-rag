@@ -10,6 +10,8 @@ describe('StateStore', () => {
     store.save(state)
     expect(store.load()).toEqual(state)
     expect(new StateStore('https://b').load()).toEqual(emptyState())
+    // Dos chatbots de la misma aplicación (#130).
+    expect(new StateStore('https://a', 'rrhh').load()).toEqual(emptyState())
   })
 
   it('conserva solo los últimos mensajes', () => {

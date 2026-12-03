@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.db.models import DocumentKind
+from app.services.chatbots import MAX_SLUG_LENGTH
 from app.services.scope import MAX_SCOPE_DOCUMENTS
 
 # Documentos a los que se limita la búsqueda (#58), como mucho `MAX_SCOPE_DOCUMENTS`; una
@@ -39,7 +40,7 @@ class ConversationDetail(ConversationOut):
 
 class ConversationCreate(BaseModel):
     # Identificador del chatbot; sin indicar, el predeterminado.
-    chatbot: str | None = Field(default=None, max_length=50)
+    chatbot: str | None = Field(default=None, max_length=MAX_SLUG_LENGTH)
     title: str | None = Field(default=None, max_length=200)
 
 
@@ -113,7 +114,7 @@ class ChatConfigOut(BaseModel):
 
 class ChatRequest(BaseModel):
     # Identificador del chatbot; sin indicar, el de la conversación o el predeterminado.
-    chatbot: str | None = Field(default=None, max_length=50)
+    chatbot: str | None = Field(default=None, max_length=MAX_SLUG_LENGTH)
     conversation_id: str | None = None
     message: str = Field(min_length=1)
     # Sin indicar: se mantiene la limitación guardada en la conversación.

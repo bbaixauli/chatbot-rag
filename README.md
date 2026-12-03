@@ -435,12 +435,14 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 | GET | `/api/v1/admin/config` | Configuración de la aplicación por grupos, sin secretos (admin) |
 | PUT | `/api/v1/admin/config/{grupo}` | Cambia un grupo (`llm`, `embeddings`, `indexing`, `rag`, `chat`, `limits`, `users`, `audit`, `web`, `tls`); avisa si hay que reindexar (admin) |
 | POST | `/api/v1/admin/config/{llm,embeddings}/test` | Prueba la conexión con los valores enviados, sin guardarlos (admin) |
+| GET/POST | `/api/v1/admin/chatbots` | Chatbots, con sus documentos y conversaciones / crear uno (admin). Prompt, documentos, categorías, mensaje inicial, acceso y widget admiten `?chatbot=` (sin él, el predeterminado); el cuadro de mando y la auditoría también, como filtro (sin él, todos) |
+| PATCH/DELETE | `/api/v1/admin/chatbots/{slug}` | Cambiar título, descripción, grupo o activarlo / eliminarlo si no tiene documentos ni conversaciones (admin) |
 | GET/PUT | `/api/v1/admin/prompt` | Prompt de sistema vigente / guardar nueva versión (admin) |
 | GET | `/api/v1/admin/prompt/versions` | Historial de versiones (admin) |
 | POST | `/api/v1/admin/prompt/versions/{id}/restore` | Restaurar una versión (admin) |
 | GET/POST | `/api/v1/admin/documents` | Listar / subir documentos (multipart, varios ficheros o ZIP; `category_id` y `use_filename` opcionales) (admin) |
 | GET | `/api/v1/admin/documents/stats` | Nº de documentos, fragmentos, desactualizados y modelo de embeddings (admin) |
-| POST | `/api/v1/admin/documents/reindex` | Reindexar todos (admin) |
+| POST | `/api/v1/admin/documents/reindex` | Reindexar todos los del chatbot (con `?all_chatbots=true`, los de todos) (admin) |
 | POST | `/api/v1/admin/documents/reindex-outdated` | Reindexar los desactualizados (admin) |
 | POST | `/api/v1/admin/documents/{id}/refresh` | Comprobar ahora si ha cambiado un documento web; devuelve el documento actualizado (404 si se borra por no encontrarse) (admin) |
 | POST | `/api/v1/admin/documents/urls` | Descargar y dar de alta documentos por su dirección web (`urls`, hasta 50; `category_id` y `use_filename` opcionales); un resultado por dirección (admin) |

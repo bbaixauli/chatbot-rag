@@ -6,6 +6,7 @@ import {
   auditLogExportUrl,
   getAuditSummary,
   listAlerts,
+  listAuditChatbots,
   listAuditLog,
   listAuditRuns,
   sendTestEmail,
@@ -273,6 +274,16 @@ function Pagination(props: {
   )
 }
 
+/** Chatbots para filtrar, por identificador; nada si solo hay uno. */
+function useAuditChatbots(): Record<string, string> | null {
+  const chatbots = useQuery({
+    queryKey: ['admin', 'audit', 'chatbots'],
+    queryFn: listAuditChatbots,
+  })
+  if (!chatbots.data || chatbots.data.length < 2) return null
+  return Object.fromEntries(chatbots.data.map((c) => [c.slug, c.title]))
+}
+
 // --- Avisos ---
 
 function AlertsView() {
@@ -284,6 +295,7 @@ function AlertsView() {
     queryFn: () => listAlerts(filters, page, size),
     placeholderData: keepPreviousData,
   })
+  const chatbots = useAuditChatbots()
   const setFilter = (change: Partial<AlertFilters>) => {
     setFilters((current) => ({ ...current, ...change }))
     setPage(1)
@@ -333,6 +345,10 @@ function AlertsView() {
           t.audit.severity,
           (v) => setFilter({ severity: (v || undefined) as Severity | undefined }),
         )}
+        {chatbots &&
+          select('filtro-chatbot', t.chatbots.select, filters.chatbot, chatbots, (v) =>
+            setFilter({ chatbot: v || undefined }),
+          )}
       </div>
       {alerts.isPending ? (
         <p className="text-texto-secundario">{t.common.loading}</p>
@@ -408,6 +424,12 @@ function AlertItem({ alert }: { alert: AuditAlert }) {
       <details>
         <summary className="cursor-pointer text-sm font-medium">{t.audit.showConversation}</summary>
         <dl className="mt-2 grid gap-2 text-sm">
+          {alert.entry.chatbot && (
+            <>
+              <dt className="font-semibold">{t.chatbots.select}</dt>
+              <dd>{alert.entry.chatbot}</dd>
+            </>
+          )}
           <dt className="font-semibold">{t.audit.question}</dt>
           <dd className="whitespace-pre-wrap break-words">{alert.entry.question}</dd>
           <dt className="font-semibold">{t.audit.answer}</dt>
@@ -555,6 +577,7 @@ function LogView() {
     queryFn: () => listAuditLog(filters, page, size),
     placeholderData: keepPreviousData,
   })
+  const chatbots = useAuditChatbots()
   const invalid = !draft.from || !draft.to || draft.from > draft.to
   const field = (key: keyof LogFilters, label: string, type: 'date' | 'text') => (
     <label className="flex flex-col gap-1 text-sm font-medium">
@@ -583,6 +606,23 @@ function LogView() {
         {field('to', t.dashboard.to, 'date')}
         {field('user', t.audit.filters.user, 'text')}
         {field('ip', t.audit.filters.ip, 'text')}
+        {chatbots && (
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            {t.chatbots.select}
+            <select
+              value={draft.chatbot ?? ''}
+              onChange={(e) => setDraft((d) => ({ ...d, chatbot: e.target.value || undefined }))}
+              className="campo"
+            >
+              <option value="">{t.chatbots.all}</option>
+              {Object.entries(chatbots).map(([slug, title]) => (
+                <option key={slug} value={slug}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button type="submit" className="btn btn-secundario">
           {t.audit.search}
         </button>
@@ -673,6 +713,8 @@ function LogRow({ entry }: { entry: AuditEntry }) {
           <dl className="mt-2 grid gap-1 text-xs">
             <dt className="font-semibold">{t.audit.answer}</dt>
             <dd className="whitespace-pre-wrap break-words">{entry.answer ?? '—'}</dd>
+            <dt className="font-semibold">{t.chatbots.select}</dt>
+            <dd>{entry.chatbot ?? '—'}</dd>
             <dt className="font-semibold">{t.audit.meta.model}</dt>
             <dd>{entry.model ?? '—'}</dd>
             <dt className="font-semibold">{t.audit.meta.promptVersion}</dt>

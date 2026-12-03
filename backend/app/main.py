@@ -10,6 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.api import (
     admin,
+    admin_chatbots,
     appearance,
     auth,
     categories,
@@ -143,6 +144,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         chat.router,
         chatbots.router,
         admin.router,
+        admin_chatbots.router,
         config_api.router,
         documents.router,
         categories.router,

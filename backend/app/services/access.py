@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AppSetting, Chatbot, utcnow
-from app.services.chatbots import anonymous_access_available
+from app.services.chatbots import anonymous_access_available, check_access
 
 ACCESS_KEY = "access"
 
@@ -59,6 +59,7 @@ class AccessRepository:
 
     async def save(self, config: AccessConfig, author: str) -> AccessConfig:
         chatbot = await self._session.get_one(Chatbot, self._chatbot_id)
+        check_access(chatbot.ldap_group_dn, config.anonymous_allowed)
         if chatbot.anonymous_allowed != config.anonymous_allowed:
             chatbot.anonymous_allowed = config.anonymous_allowed
             chatbot.updated_by = author

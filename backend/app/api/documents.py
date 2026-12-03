@@ -11,11 +11,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from app.api.admin_chatbots import AdminChatbotDep
 from app.api.chatbots import ChatbotDep, ViewerDep, can_use_id
 from app.api.deps import DbSession
 from app.api.schemas import PublicDocumentOut
 from app.core.auth import AdminDep
-from app.db.models import DEFAULT_CHATBOT_ID, Category, Document, DocumentKind, DocumentStatus
+from app.db.models import Category, Document, DocumentKind, DocumentStatus
 from app.services.documents import DocumentService, UploadError, is_archive
 from app.services.web import MAX_URL_LENGTH
 
@@ -129,13 +130,13 @@ async def _document_out(service: DocumentService, document: Document) -> Documen
 
 
 @router.get("", response_model=list[DocumentOut])
-async def list_documents(_: AdminDep, service: DocumentsDep) -> list[DocumentOut]:
-    outdated = await service.outdated_ids(DEFAULT_CHATBOT_ID)
+async def list_documents(chatbot: AdminChatbotDep, service: DocumentsDep) -> list[DocumentOut]:
+    outdated = await service.outdated_ids(chatbot.id)
     return [
         DocumentOut.model_validate(document).model_copy(
             update={"outdated": document.id in outdated}
         )
-        for document in await service.list(DEFAULT_CHATBOT_ID)
+        for document in await service.list(chatbot.id)
     ]
 
 
@@ -150,6 +151,7 @@ async def _check_category(
 async def upload_documents(
     files: list[UploadFile],
     admin: AdminDep,
+    chatbot: AdminChatbotDep,
     service: DocumentsDep,
     use_filename: Annotated[bool, Form()] = False,
     category_id: Annotated[int | None, Form()] = None,
@@ -160,7 +162,7 @@ async def upload_documents(
     `archive`). Todos van a la categoría `category_id` (si se indica) y, con
     `use_filename`, toman como título el nombre del fichero en lugar del de sus metadatos.
     """
-    await _check_category(service, category_id, DEFAULT_CHATBOT_ID)
+    await _check_category(service, category_id, chatbot.id)
     results: list[UploadResultOut] = []
     for file in files:
         filename = file.filename or "documento"
@@ -170,7 +172,7 @@ async def upload_documents(
                     filename,
                     file,
                     admin.username,
-                    chatbot_id=DEFAULT_CHATBOT_ID,
+                    chatbot_id=chatbot.id,
                     use_filename=use_filename,
                     category_id=category_id,
                 )
@@ -193,7 +195,7 @@ async def upload_documents(
                 filename,
                 file,
                 admin.username,
-                chatbot_id=DEFAULT_CHATBOT_ID,
+                chatbot_id=chatbot.id,
                 use_filename=use_filename,
                 category_id=category_id,
             )
@@ -213,10 +215,12 @@ async def upload_documents(
 
 
 @router.post("/urls", response_model=list[UploadResultOut])
-async def add_urls(body: UrlsIn, admin: AdminDep, service: DocumentsDep) -> list[UploadResultOut]:
+async def add_urls(
+    body: UrlsIn, admin: AdminDep, chatbot: AdminChatbotDep, service: DocumentsDep
+) -> list[UploadResultOut]:
     """Descarga y da de alta los documentos de varias direcciones web (un resultado por
     dirección, en el mismo orden; `filename` es la dirección)."""
-    await _check_category(service, body.category_id, DEFAULT_CHATBOT_ID)
+    await _check_category(service, body.category_id, chatbot.id)
     semaphore = asyncio.Semaphore(URL_CONCURRENCY)
 
     async def add(url: str) -> UploadResultOut:
@@ -225,7 +229,7 @@ async def add_urls(body: UrlsIn, admin: AdminDep, service: DocumentsDep) -> list
                 result = await service.add_url(
                     url,
                     admin.username,
-                    chatbot_id=DEFAULT_CHATBOT_ID,
+                    chatbot_id=chatbot.id,
                     use_filename=body.use_filename,
                     category_id=body.category_id,
                 )
@@ -249,8 +253,10 @@ async def add_urls(body: UrlsIn, admin: AdminDep, service: DocumentsDep) -> list
 
 
 @router.get("/stats", response_model=StatsOut)
-async def index_stats(_: AdminDep, service: DocumentsDep, request: Request) -> StatsOut:
-    stats = await service.stats(DEFAULT_CHATBOT_ID)
+async def index_stats(
+    chatbot: AdminChatbotDep, service: DocumentsDep, request: Request
+) -> StatsOut:
+    stats = await service.stats(chatbot.id)
     return StatsOut(
         documents=stats.documents,
         chunks=stats.chunks,
@@ -261,17 +267,20 @@ async def index_stats(_: AdminDep, service: DocumentsDep, request: Request) -> S
 
 
 @router.post("/reindex", response_model=ReindexAllOut, status_code=status.HTTP_202_ACCEPTED)
-async def reindex_all(_: AdminDep, service: DocumentsDep) -> ReindexAllOut:
-    """Reindexa todo (necesario si cambia el modelo de embeddings)."""
-    return ReindexAllOut(scheduled=await service.reindex_all())
+async def reindex_all(
+    chatbot: AdminChatbotDep, service: DocumentsDep, all_chatbots: bool = False
+) -> ReindexAllOut:
+    """Reindexa todos los documentos del chatbot o, con `all_chatbots`, los de todos (necesario
+    si cambia el modelo de embeddings)."""
+    return ReindexAllOut(scheduled=await service.reindex_all(None if all_chatbots else chatbot.id))
 
 
 @router.post(
     "/reindex-outdated", response_model=ReindexAllOut, status_code=status.HTTP_202_ACCEPTED
 )
-async def reindex_outdated(_: AdminDep, service: DocumentsDep) -> ReindexAllOut:
+async def reindex_outdated(chatbot: AdminChatbotDep, service: DocumentsDep) -> ReindexAllOut:
     """Reindexa solo los documentos desactualizados (p. ej. tras cambiar su título)."""
-    return ReindexAllOut(scheduled=await service.reindex_outdated())
+    return ReindexAllOut(scheduled=await service.reindex_outdated(chatbot.id))
 
 
 @router.get("/{document_id}", response_model=DocumentOut)

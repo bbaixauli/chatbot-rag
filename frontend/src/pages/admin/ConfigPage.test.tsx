@@ -431,7 +431,7 @@ describe('ConfigPage', () => {
           requires_reindex: true,
           warnings: ['Los documentos se indexaron con la configuración anterior.'],
         }),
-      'POST /admin/documents/reindex': () => {
+      'POST /admin/documents/reindex?all_chatbots=true': () => {
         reindexed = true
         return jsonResponse({ scheduled: 3 }, 202)
       },
