@@ -27,7 +27,7 @@ from app.api.deps import DbSession, RuntimeConfigDep
 from app.core.config import Settings
 from app.core.runtime_config import RuntimeConfig, UsersConfig
 from app.db.models import AccessKind
-from app.services.access import AccessRepository
+from app.services.access import anonymous_sessions_enabled, private_sessions_enabled
 
 ANONYMOUS_USER_ID = "anonymous"
 # Prefijo de los ids de las sesiones anónimas con LDAP (permite localizarlas en auditoría).
@@ -50,6 +50,8 @@ class CurrentUser:
     is_anonymous: bool = False
     # Miembro del grupo de auditores del directorio (#50).
     is_auditor: bool = False
+    # Con LDAP, marcas de los grupos de los chatbots a los que pertenecía al entrar (#130).
+    groups: frozenset[str] = frozenset()
 
 
 ANONYMOUS_USER = CurrentUser(id=ANONYMOUS_USER_ID, display_name=ANONYMOUS_DISPLAY_NAME)
@@ -79,6 +81,7 @@ def session_user(request: Request) -> CurrentUser | None:
     if not isinstance(data, dict) or not isinstance(data.get("id"), str):
         return None
     anonymous = data.get("anonymous") is True
+    groups = data.get("groups")
     if anonymous != data["id"].startswith(ANONYMOUS_SESSION_PREFIX):
         return None  # sesión incoherente: no se confía en ella
     return CurrentUser(
@@ -88,6 +91,10 @@ def session_user(request: Request) -> CurrentUser | None:
         is_admin=data.get("admin") is True and not anonymous,
         is_anonymous=anonymous,
         is_auditor=data.get("auditor") is True and not anonymous,
+        # Las sesiones anteriores a los grupos no los tienen: hay que volver a entrar.
+        groups=frozenset(str(g) for g in groups)
+        if isinstance(groups, list) and not anonymous
+        else frozenset(),
     )
 
 
@@ -107,6 +114,7 @@ def store_session_user(request: Request, user: CurrentUser, keep_admin: bool = F
         "admin": user.is_admin,
         "auditor": user.is_auditor,
         "anonymous": user.is_anonymous,
+        "groups": sorted(user.groups),
     }
 
 
@@ -139,8 +147,8 @@ async def active_session_user(
     """Usuario de la sesión si sigue siendo válida.
 
     Una sesión anónima deja de valer en cuanto la administración desactiva el acceso
-    anónimo (con LDAP) o las sesiones privadas (sin LDAP); se comprueba en cada petición y
-    se descarta. Sin LDAP solo se admiten sesiones anónimas.
+    anónimo en todos los chatbots (con LDAP) o las sesiones privadas (sin LDAP); se
+    comprueba en cada petición y se descarta. Sin LDAP solo se admiten sesiones anónimas.
     """
     user = session_user(request)
     if user is None:
@@ -148,9 +156,7 @@ async def active_session_user(
     auth_mode = config.users.auth_mode
     if auth_mode == "none" and not user.is_anonymous:
         return None  # p. ej. una sesión LDAP anterior a cambiar de modo
-    if user.is_anonymous and not (await AccessRepository(db).get()).anonymous_sessions_enabled(
-        auth_mode
-    ):
+    if user.is_anonymous and not await anonymous_sessions_enabled(db, auth_mode):
         end_session_user(request)
         return None
     return user
@@ -166,7 +172,7 @@ async def get_current_user(
       la sesión privada del visitante.
     """
     auth_mode = config.users.auth_mode
-    if auth_mode == "none" and not (await AccessRepository(db).get()).private_sessions:
+    if auth_mode == "none" and not await private_sessions_enabled(db):
         return ANONYMOUS_USER
     user = await active_session_user(request, config, db)
     if user is None:

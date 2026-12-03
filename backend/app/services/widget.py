@@ -25,7 +25,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import ANONYMOUS_SESSION_PREFIX
-from app.db.models import Chatbot, utcnow
+from app.db.models import DEFAULT_CHATBOT_ID, Chatbot, utcnow
 from app.services.access import AccessConfig
 from app.services.appearance import Logo
 
@@ -78,6 +78,17 @@ class Availability:
 
     available: bool
     reason: str | None = None
+
+
+def chatbot_availability(
+    chatbot: Chatbot, widget: WidgetConfig, access: AccessConfig, auth_mode: str
+) -> Availability:
+    """Como `availability`, si además el chatbot está activado y no es de un grupo (#130)."""
+    if not chatbot.enabled:
+        return Availability(False, "El chatbot está desactivado")
+    if chatbot.ldap_group_dn:
+        return Availability(False, "El chatbot es solo para un grupo de usuarios")
+    return availability(widget, access, auth_mode)
 
 
 def availability(widget: WidgetConfig, access: AccessConfig, auth_mode: str) -> Availability:
@@ -235,6 +246,7 @@ class WidgetIdentity:
     user_id: str
     session_id: str
     origin: str = ""
+    chatbot_id: int = DEFAULT_CHATBOT_ID
 
 
 class InvalidTokenError(Exception):
@@ -248,22 +260,29 @@ class WidgetSigner:
         self._sessions = URLSafeTimedSerializer(secret, salt=_SESSION_SALT)
         self._documents = URLSafeTimedSerializer(secret, salt=_DOCUMENT_SALT)
 
-    def new_session(self, origin: str) -> tuple[str, WidgetIdentity]:
-        """Identidad nueva para el origen indicado (ya normalizado) y su token."""
+    def new_session(self, origin: str, chatbot_id: int) -> tuple[str, WidgetIdentity]:
+        """Identidad nueva para el chatbot y el origen (ya normalizado), y su token."""
         identity = WidgetIdentity(
             user_id=f"{ANONYMOUS_SESSION_PREFIX}{uuid.uuid4().hex}",
             session_id=uuid.uuid4().hex,
             origin=origin,
+            chatbot_id=chatbot_id,
         )
         token = self._sessions.dumps(
-            {"u": identity.user_id, "s": identity.session_id, "o": identity.origin}
+            {
+                "u": identity.user_id,
+                "s": identity.session_id,
+                "o": identity.origin,
+                "c": identity.chatbot_id,
+            }
         )
         return token, identity
 
     def verify_session(
-        self, token: str, origin: str, max_age: int = TOKEN_MAX_AGE_SECONDS
+        self, token: str, origin: str, chatbot_id: int, max_age: int = TOKEN_MAX_AGE_SECONDS
     ) -> WidgetIdentity:
-        """Comprueba firma, caducidad y que se use desde el origen para el que se emitió."""
+        """Comprueba firma, caducidad y que se use en el chatbot y desde el origen para los
+        que se emitió."""
         try:
             data = self._sessions.loads(token, max_age=max_age)
         except BadSignature as exc:  # incluye SignatureExpired
@@ -271,6 +290,8 @@ class WidgetSigner:
         if not isinstance(data, dict):
             raise InvalidTokenError("Token no válido")
         user_id, session_id, token_origin = data.get("u"), data.get("s"), data.get("o")
+        # Los emitidos antes de haber varios chatbots son del predeterminado.
+        token_chatbot = data.get("c", DEFAULT_CHATBOT_ID)
         if not (
             isinstance(user_id, str)
             and user_id.startswith(ANONYMOUS_SESSION_PREFIX)
@@ -280,7 +301,9 @@ class WidgetSigner:
             raise InvalidTokenError("Token no válido")
         if token_origin != origin:
             raise InvalidTokenError("El token es de otro origen")
-        return WidgetIdentity(user_id=user_id, session_id=session_id, origin=token_origin)
+        if token_chatbot != chatbot_id:
+            raise InvalidTokenError("El token es de otro chatbot")
+        return WidgetIdentity(user_id, session_id, token_origin, chatbot_id)
 
     def sign_document(self, document_id: str) -> str:
         return self._documents.dumps(document_id)

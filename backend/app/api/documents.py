@@ -11,9 +11,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from app.api.chatbots import ChatbotDep, ViewerDep, can_use_id
 from app.api.deps import DbSession
 from app.api.schemas import PublicDocumentOut
-from app.core.auth import AdminDep, CurrentUserDep
+from app.core.auth import AdminDep
 from app.db.models import DEFAULT_CHATBOT_ID, Category, Document, DocumentKind, DocumentStatus
 from app.services.documents import DocumentService, UploadError, is_archive
 from app.services.web import MAX_URL_LENGTH
@@ -110,10 +111,14 @@ class ReindexAllOut(BaseModel):
     scheduled: int
 
 
+def document_not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "Documento no encontrado")
+
+
 async def _get_or_404(service: DocumentService, document_id: str) -> Document:
     document = await service.get(document_id)
     if document is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Documento no encontrado")
+        raise document_not_found()
     return document
 
 
@@ -373,8 +378,8 @@ _DOWNLOAD_TYPES: dict[str, str] = {
 
 
 @public_router.get("", response_model=list[PublicDocumentOut])
-async def list_indexed_documents(db: DbSession, _: CurrentUserDep) -> list[PublicDocumentOut]:
-    """Documentos indexados, por título: para limitar la búsqueda del chat a algunos (#58)."""
+async def list_indexed_documents(db: DbSession, chatbot: ChatbotDep) -> list[PublicDocumentOut]:
+    """Documentos indexados del chatbot, por título: para limitar la búsqueda a algunos (#58)."""
     rows = await db.execute(
         select(
             Document.id,
@@ -386,7 +391,7 @@ async def list_indexed_documents(db: DbSession, _: CurrentUserDep) -> list[Publi
         )
         .outerjoin(Category, Document.category_id == Category.id)
         .where(
-            Document.chatbot_id == DEFAULT_CHATBOT_ID,
+            Document.chatbot_id == chatbot.id,
             Document.status == DocumentStatus.READY.value,
         )
     )
@@ -405,9 +410,14 @@ async def list_indexed_documents(db: DbSession, _: CurrentUserDep) -> list[Publi
 
 
 @public_router.get("/{document_id}/file", response_class=FileResponse)
-async def view_document(document_id: str, service: DocumentsDep, _: CurrentUserDep) -> FileResponse:
+async def view_document(
+    document_id: str, service: DocumentsDep, db: DbSession, viewer: ViewerDep
+) -> FileResponse:
     """Muestra el original en el navegador (los PDF admiten `#page=N`); los de Office y
-    OpenDocument se descargan."""
+    OpenDocument se descargan. Solo los de chatbots a los que se tiene acceso."""
+    document = await service.get(document_id)
+    if document is None or not await can_use_id(db, viewer, document.chatbot_id):
+        raise document_not_found()
     return await document_file_response(service, document_id)
 
 

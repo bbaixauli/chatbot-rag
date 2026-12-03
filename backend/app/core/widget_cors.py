@@ -1,4 +1,4 @@
-"""CORS de las rutas del widget (#31), con los orígenes permitidos en la administración.
+"""CORS de las rutas del widget (#31), con los orígenes permitidos de cada chatbot.
 
 `CORSMiddleware` de Starlette fija los orígenes al arrancar; aquí se leen de la BD en cada
 petición (cambian sin reiniciar). Solo afecta a las rutas del widget: el resto de la API
@@ -9,12 +9,14 @@ el widget pueda leer el motivo (p. ej. un 403 porque se ha desactivado el acceso
 Que el origen esté permitido no basta para usar el widget: lo comprueban los endpoints.
 """
 
+from urllib.parse import parse_qs
+
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.db.models import DEFAULT_CHATBOT_ID
 from app.db.session import DATABASE_NOT_READY
+from app.services.chatbots import find_chatbot
 from app.services.widget import WidgetRepository
 
 ALLOWED_METHODS = "GET, POST"
@@ -80,7 +82,12 @@ class WidgetCorsMiddleware:
             return False
         try:
             async with sessionmaker() as session:
-                widget = await WidgetRepository(session, DEFAULT_CHATBOT_ID).get()
+                # El del parámetro `chatbot`, que va también en la petición previa (preflight).
+                query = parse_qs(scope["query_string"].decode("latin-1"))
+                chatbot = await find_chatbot(session, query.get("chatbot", [None])[0])
+                if chatbot is None:
+                    return False
+                widget = await WidgetRepository(session, chatbot.id).get()
         except DATABASE_NOT_READY:
             return False
         return widget.allows(origin)

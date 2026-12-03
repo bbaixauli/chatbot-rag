@@ -117,6 +117,7 @@ async def login(
     request: Request,
     settings: SettingsDep,
     config: RuntimeConfigDep,
+    db: DbSession,
     _: LoginRateLimit,
 ) -> SessionOut:
     """Cuenta local de administración o, con LDAP, usuario del grupo de administración."""
@@ -140,7 +141,7 @@ async def login(
         request.session[SESSION_ADMIN_KEY] = body.username
         return _session_out(get_staff(request, config.users), True)
 
-    await ldap_login(request, body.username, body.password)
+    await ldap_login(request, db, body.username, body.password)
     staff = get_staff(request, config.users)
     if staff is None:
         # La sesión del chat queda iniciada, pero sin acceso a la administración.
@@ -257,7 +258,7 @@ def _access_out(runtime: RuntimeConfig, config: AccessConfig) -> AccessOut:
 
 @router.get("/access", response_model=AccessOut)
 async def get_access(_: AdminDep, db: DbSession, runtime: RuntimeConfigDep) -> AccessOut:
-    return _access_out(runtime, await AccessRepository(db).get())
+    return _access_out(runtime, await AccessRepository(db, DEFAULT_CHATBOT_ID).get())
 
 
 @router.put("/access", response_model=AccessOut)
@@ -275,7 +276,7 @@ async def update_access(
             status.HTTP_409_CONFLICT,
             "El acceso anónimo solo se configura con LDAP y las sesiones privadas sin LDAP",
         )
-    repo = AccessRepository(db)
+    repo = AccessRepository(db, DEFAULT_CHATBOT_ID)
     config = await repo.get()
     if body.anonymous_allowed is not None:
         config = replace(config, anonymous_allowed=body.anonymous_allowed)

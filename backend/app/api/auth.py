@@ -18,7 +18,8 @@ from app.core.auth import (
 from app.core.ldap_auth import ConfigurableLdap, DirectoryUnavailableError, InvalidCredentialsError
 from app.core.rate_limit import AnonymousSessionRateLimit, LoginRateLimit
 from app.core.runtime_config import RuntimeConfig
-from app.services.access import AccessRepository
+from app.services.access import anonymous_sessions_enabled
+from app.services.chatbots import chatbot_groups, group_mark
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -38,7 +39,8 @@ class AuthSessionOut(BaseModel):
     mode: Literal["none", "ldap"]
     authenticated: bool
     user: UserOut | None = None
-    # Con LDAP: si la pantalla de inicio de sesión ofrece entrar de forma anónima.
+    # Con LDAP: si la pantalla de inicio de sesión ofrece entrar de forma anónima (hay algún
+    # chatbot que lo permite).
     anonymous_allowed: bool = False
     # Sin LDAP: si cada visitante necesita su sesión privada (la crea el frontend al entrar).
     private_sessions: bool = False
@@ -53,8 +55,8 @@ async def _session_out(
     config: RuntimeConfig, db: DbSession, user: CurrentUser | None
 ) -> AuthSessionOut:
     auth_mode = config.users.auth_mode
-    access = await AccessRepository(db).get()
-    if auth_mode == "none" and not access.private_sessions:
+    anonymous = await anonymous_sessions_enabled(db, auth_mode)
+    if auth_mode == "none" and not anonymous:
         return AuthSessionOut(mode="none", authenticated=False)
     return AuthSessionOut(
         mode=auth_mode,
@@ -67,16 +69,19 @@ async def _session_out(
         )
         if user
         else None,
-        anonymous_allowed=auth_mode == "ldap" and access.anonymous_allowed,
+        anonymous_allowed=auth_mode == "ldap" and anonymous,
         private_sessions=auth_mode == "none",
     )
 
 
-async def ldap_login(request: Request, username: str, password: str) -> CurrentUser:
+async def ldap_login(request: Request, db: DbSession, username: str, password: str) -> CurrentUser:
     """Valida las credenciales en el directorio e inicia la sesión del usuario."""
     authenticator: ConfigurableLdap = request.app.state.ldap
+    groups = await chatbot_groups(db)
+    # La consulta al directorio puede tardar: no se retiene la conexión a la base de datos.
+    await db.commit()
     try:
-        ldap_user = await authenticator.authenticate_async(username, password)
+        ldap_user = await authenticator.authenticate_async(username, password, groups)
     except InvalidCredentialsError:
         logger.info("Inicio de sesión fallido", extra={"username": username[:255]})
         await asyncio.sleep(FAILED_LOGIN_DELAY_SECONDS)
@@ -94,6 +99,7 @@ async def ldap_login(request: Request, username: str, password: str) -> CurrentU
         display_name=ldap_user.display_name,
         is_admin=ldap_user.is_admin,
         is_auditor=ldap_user.is_auditor,
+        groups=frozenset(group_mark(group) for group in ldap_user.groups),
     )
     store_session_user(request, user)
     logger.info("Inicio de sesión", extra={"user_id": user.id, "is_admin": user.is_admin})
@@ -117,7 +123,7 @@ async def login(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "El inicio de sesión de usuarios no está activado"
         )
-    user = await ldap_login(request, body.username, body.password)
+    user = await ldap_login(request, db, body.username, body.password)
     return await _session_out(config, db, user)
 
 
@@ -135,7 +141,7 @@ async def anonymous_login(
     ni las de otras personas. Las conversaciones se conservan para auditoría.
     """
     ldap = config.users.auth_mode == "ldap"
-    if not (await AccessRepository(db).get()).anonymous_sessions_enabled(config.users.auth_mode):
+    if not await anonymous_sessions_enabled(db, config.users.auth_mode):
         detail = (
             "El acceso anónimo no está permitido"
             if ldap

@@ -176,7 +176,7 @@ def test_tokens_with_an_unexpected_payload_are_rejected() -> None:
     serializer = signer._sessions
     for payload in ([1], {"u": "ldap-user", "s": "s", "o": ORIGIN}, {"u": "anon:x", "o": ORIGIN}):
         with pytest.raises(InvalidTokenError):
-            signer.verify_session(serializer.dumps(payload), ORIGIN)
+            signer.verify_session(serializer.dumps(payload), ORIGIN, 1)
 
 
 def test_availability_requires_anonymous_sessions_activation_and_origins() -> None:
@@ -201,18 +201,18 @@ def test_availability_requires_anonymous_sessions_activation_and_origins() -> No
 
 def test_tokens_are_bound_to_their_origin_and_expire() -> None:
     signer = WidgetSigner("x" * 32)
-    token, identity = signer.new_session(ORIGIN)
+    token, identity = signer.new_session(ORIGIN, 1)
 
     assert identity.user_id.startswith(ANONYMOUS_SESSION_PREFIX)
-    assert signer.verify_session(token, ORIGIN) == identity
+    assert signer.verify_session(token, ORIGIN, 1) == identity
     with pytest.raises(InvalidTokenError):
-        signer.verify_session(token, OTHER_ORIGIN)
+        signer.verify_session(token, OTHER_ORIGIN, 1)
     with pytest.raises(InvalidTokenError):
-        signer.verify_session(token, ORIGIN, max_age=-1)
+        signer.verify_session(token, ORIGIN, 1, max_age=-1)
     with pytest.raises(InvalidTokenError):
-        signer.verify_session(token + "x", ORIGIN)
+        signer.verify_session(token + "x", ORIGIN, 1)
     with pytest.raises(InvalidTokenError):
-        WidgetSigner("y" * 32).verify_session(token, ORIGIN)
+        WidgetSigner("y" * 32).verify_session(token, ORIGIN, 1)
 
 
 def test_document_links_are_bound_to_their_document_and_expire() -> None:
@@ -224,7 +224,7 @@ def test_document_links_are_bound_to_their_document_and_expire() -> None:
     assert not signer.verify_document(signature, "doc-1", max_age=-1)
     assert not signer.verify_document("", "doc-1")
     # La firma de una sesión no sirve como enlace (y al revés).
-    token, _ = signer.new_session(ORIGIN)
+    token, _ = signer.new_session(ORIGIN, 1)
     assert not signer.verify_document(token, "doc-1")
 
 

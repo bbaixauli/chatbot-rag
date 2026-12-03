@@ -27,10 +27,10 @@ class ConversationRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_for_user(self, user_id: str) -> list[Conversation]:
+    async def list_for_user(self, user_id: str, chatbot_id: int) -> list[Conversation]:
         result = await self._session.scalars(
             select(Conversation)
-            .where(Conversation.user_id == user_id)
+            .where(Conversation.user_id == user_id, Conversation.chatbot_id == chatbot_id)
             .order_by(Conversation.updated_at.desc())
         )
         return list(result)

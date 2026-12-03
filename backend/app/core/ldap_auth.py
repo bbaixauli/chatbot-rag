@@ -11,13 +11,13 @@ Flujo:
 import logging
 import math
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import anyio
 from ldap3 import BASE, SUBTREE, Connection, Server, Tls
-from ldap3.core.exceptions import LDAPException
+from ldap3.core.exceptions import LDAPCommunicationError, LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
 from app.core.runtime_config import ConfigSource, UsersConfig
@@ -39,6 +39,8 @@ class LdapUser:
     dn: str
     is_admin: bool
     is_auditor: bool = False
+    # De los grupos consultados al entrar (los de los chatbots, #130), a los que pertenece.
+    groups: tuple[str, ...] = ()
 
 
 class InvalidCredentialsError(Exception):
@@ -129,8 +131,9 @@ class LdapAuthenticator:
             return None
         return connection
 
-    def authenticate(self, username: str, password: str) -> LdapUser:
-        """Comprueba las credenciales; lanza `InvalidCredentialsError` si no son válidas."""
+    def authenticate(self, username: str, password: str, groups: Sequence[str] = ()) -> LdapUser:
+        """Comprueba las credenciales y a cuáles de `groups` pertenece; lanza
+        `InvalidCredentialsError` si no son válidas."""
         username = username.strip()
         # Una contraseña vacía produce un bind anónimo que el servidor puede aceptar.
         if not username or not password:
@@ -155,6 +158,11 @@ class LdapAuthenticator:
                     ),
                     is_auditor=self._in_group(
                         service, config.ldap_auditor_group_dn, entry.entry_dn, user_id
+                    ),
+                    groups=tuple(
+                        group
+                        for group in groups
+                        if self._in_chatbot_group(service, group, entry.entry_dn, user_id)
                     ),
                 )
             finally:
@@ -235,8 +243,23 @@ class LdapAuthenticator:
         connection.search(group, search_filter, BASE, attributes=[])
         return len(connection.entries) > 0
 
-    async def authenticate_async(self, username: str, password: str) -> LdapUser:
-        return await anyio.to_thread.run_sync(self.authenticate, username, password)
+    def _in_chatbot_group(
+        self, connection: Connection, group: str, user_dn: str, user_id: str
+    ) -> bool:
+        """Como `_in_group`, pero un grupo mal escrito no impide iniciar sesión: solo deja sin
+        acceso a su chatbot. Los fallos de conexión sí se propagan."""
+        try:
+            return self._in_group(connection, group, user_dn, user_id)
+        except LDAPCommunicationError:
+            raise
+        except LDAPException as exc:
+            logger.warning("No se puede consultar el grupo «%s»: %s", group, exc)
+            return False
+
+    async def authenticate_async(
+        self, username: str, password: str, groups: Sequence[str] = ()
+    ) -> LdapUser:
+        return await anyio.to_thread.run_sync(self.authenticate, username, password, groups)
 
     async def check_connection_async(self) -> str:
         return await anyio.to_thread.run_sync(self.check_connection)
@@ -269,11 +292,13 @@ class ConfigurableLdap:
             self._config = config
         return self._authenticator
 
-    def authenticate(self, username: str, password: str) -> LdapUser:
-        return self.current().authenticate(username, password)
+    def authenticate(self, username: str, password: str, groups: Sequence[str] = ()) -> LdapUser:
+        return self.current().authenticate(username, password, groups)
 
-    async def authenticate_async(self, username: str, password: str) -> LdapUser:
-        return await self.current().authenticate_async(username, password)
+    async def authenticate_async(
+        self, username: str, password: str, groups: Sequence[str] = ()
+    ) -> LdapUser:
+        return await self.current().authenticate_async(username, password, groups)
 
 
 def _first(entry, attribute: str) -> str | None:  # type: ignore[no-untyped-def]

@@ -407,11 +407,12 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/v1/health` | Estado de la API, la BD, el índice vectorial y el servicio de embeddings (estos dos, como mucho una vez por minuto); responde 200 también con `degraded` |
-| GET/POST | `/api/v1/conversations` | Listar / crear conversaciones |
-| PATCH/DELETE | `/api/v1/conversations/{id}` | Renombrar o limitar la búsqueda a unos documentos (`document_ids`) o categorías (`category_ids`) / eliminar |
+| GET | `/api/v1/chatbots` | Chatbots que puede usar quien pregunta (identificador, título y descripción) |
+| GET/POST | `/api/v1/conversations` | Listar (`?chatbot=`) / crear (`chatbot`) conversaciones de un chatbot; sin indicarlo, del predeterminado |
+| GET/PATCH/DELETE | `/api/v1/conversations/{id}` | Ver con su chatbot / renombrar o limitar la búsqueda a unos documentos (`document_ids`) o categorías (`category_ids`) / eliminar |
 | GET | `/api/v1/conversations/{id}/messages` | Mensajes de una conversación |
-| GET | `/api/v1/chat/config` | Mensaje inicial y preguntas sugeridas |
-| POST | `/api/v1/chat` | Envía un mensaje (con `document_ids` y `category_ids`, solo se busca en esos documentos y en los de esas categorías); respuesta en streaming SSE (`conversation`, `scope`, `retrieval_failed`, `token`, `sources`, `done`, `error`; `retrieval_failed` avisa de que no se pudo consultar la documentación) |
+| GET | `/api/v1/chat/config` | Mensaje inicial y preguntas sugeridas de un chatbot (`?chatbot=`) |
+| POST | `/api/v1/chat` | Envía un mensaje a un chatbot (`chatbot`; sin indicarlo, el de la conversación o el predeterminado; con `document_ids` y `category_ids`, solo se busca en esos documentos y en los de esas categorías); respuesta en streaming SSE (`conversation`, `scope`, `retrieval_failed`, `token`, `sources`, `done`, `error`; `retrieval_failed` avisa de que no se pudo consultar la documentación) |
 | GET/POST/DELETE | `/api/v1/auth/session` | Sesión del usuario del chat (modo LDAP) |
 | POST | `/api/v1/auth/anonymous` | Nueva sesión anónima: acceso anónimo con LDAP o sesión privada sin él (si la administración lo permite) |
 | GET/POST/DELETE | `/api/v1/admin/session` | Estado / inicio / cierre de sesión de administración |
@@ -448,9 +449,9 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 | GET | `/api/v1/admin/documents/{id}/file` | Descargar el original (admin) |
 | GET/POST | `/api/v1/admin/categories` | Categorías con su nº de documentos / crear una (admin) |
 | PATCH/DELETE | `/api/v1/admin/categories/{id}` | Renombrar / eliminar (sus documentos quedan sin categoría) (admin) |
-| GET | `/api/v1/documents` | Documentos indexados (id, título, fichero, tipo y categoría con su id), para limitar la búsqueda del chat |
-| GET | `/api/v1/documents/{id}/file` | Ver el original desde una referencia del chat (PDF en línea, Markdown como texto, HTML en sandbox; Office y OpenDocument se descargan) |
-| GET | `/api/v1/widget/config` | Widget: textos, colores, icono, mensaje inicial y preguntas sugeridas (solo desde un origen permitido) |
+| GET | `/api/v1/documents` | Documentos indexados de un chatbot (`?chatbot=`; id, título, fichero, tipo y categoría con su id), para limitar la búsqueda del chat |
+| GET | `/api/v1/documents/{id}/file` | Ver el original desde una referencia del chat, si se tiene acceso a su chatbot (PDF en línea, Markdown como texto, HTML en sandbox; Office y OpenDocument se descargan) |
+| GET | `/api/v1/widget/config` | Widget: textos, colores, icono, mensaje inicial y preguntas sugeridas (solo desde un origen permitido). Las rutas del widget admiten `?chatbot=` |
 | POST | `/api/v1/widget/session` | Widget: token de una sesión anónima nueva, ligado al origen |
 | POST | `/api/v1/widget/chat` | Widget: como `/chat` (SSE) con `Authorization: Bearer <token>`; las fuentes llevan `file_url` firmado |
 | GET | `/api/v1/widget/icon`, `/api/v1/widget/documents/{id}/file?t=` | Widget: icono / original de una fuente con enlace firmado |

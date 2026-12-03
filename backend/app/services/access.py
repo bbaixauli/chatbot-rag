@@ -1,7 +1,6 @@
 """Ajustes de acceso al chat editables desde la administración.
 
-- Con LDAP, `anonymous_allowed`: se puede entrar sin cuenta (#30). Es de cada chatbot (#130);
-  aquí, del predeterminado.
+- Con LDAP, `anonymous_allowed`: se puede entrar sin cuenta (#30). Es de cada chatbot (#130).
 - Sin LDAP, `private_sessions`: cada visitante tiene una sesión privada y temporal en lugar
   del historial compartido (#33). Es de toda la aplicación.
 
@@ -12,39 +11,54 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import DEFAULT_CHATBOT_ID, AppSetting, Chatbot, utcnow
+from app.db.models import AppSetting, Chatbot, utcnow
+from app.services.chatbots import anonymous_access_available
 
 ACCESS_KEY = "access"
 
 
 @dataclass(frozen=True, slots=True)
 class AccessConfig:
-    """Ajustes de acceso (todos desactivados por defecto)."""
+    """Ajustes de acceso a un chatbot (todos desactivados por defecto)."""
 
     anonymous_allowed: bool = False
     private_sessions: bool = False
 
     def anonymous_sessions_enabled(self, auth_mode: str) -> bool:
-        """Si valen las sesiones anónimas en el modo de autenticación indicado."""
+        """Si se puede usar el chatbot con una sesión anónima en ese modo de autenticación."""
         return self.anonymous_allowed if auth_mode == "ldap" else self.private_sessions
 
 
-class AccessRepository:
-    """Lectura y escritura de los ajustes de acceso."""
+async def private_sessions_enabled(session: AsyncSession) -> bool:
+    """Sin LDAP, si cada visitante tiene su sesión privada."""
+    setting = await session.get(AppSetting, ACCESS_KEY)
+    return setting is not None and setting.value.get("private_sessions") is True
 
-    def __init__(self, session: AsyncSession) -> None:
+
+async def anonymous_sessions_enabled(session: AsyncSession, auth_mode: str) -> bool:
+    """Si valen las sesiones anónimas: con LDAP, si algún chatbot permite el acceso anónimo;
+    sin LDAP, si hay sesiones privadas."""
+    if auth_mode == "ldap":
+        return await anonymous_access_available(session)
+    return await private_sessions_enabled(session)
+
+
+class AccessRepository:
+    """Lectura y escritura de los ajustes de acceso de un chatbot (y los de la aplicación)."""
+
+    def __init__(self, session: AsyncSession, chatbot_id: int) -> None:
         self._session = session
+        self._chatbot_id = chatbot_id
 
     async def get(self) -> AccessConfig:
-        setting = await self._session.get(AppSetting, ACCESS_KEY)
-        chatbot = await self._session.get(Chatbot, DEFAULT_CHATBOT_ID)
+        chatbot = await self._session.get(Chatbot, self._chatbot_id)
         return AccessConfig(
             anonymous_allowed=chatbot is not None and chatbot.anonymous_allowed,
-            private_sessions=setting is not None and setting.value.get("private_sessions") is True,
+            private_sessions=await private_sessions_enabled(self._session),
         )
 
     async def save(self, config: AccessConfig, author: str) -> AccessConfig:
-        chatbot = await self._session.get_one(Chatbot, DEFAULT_CHATBOT_ID)
+        chatbot = await self._session.get_one(Chatbot, self._chatbot_id)
         if chatbot.anonymous_allowed != config.anonymous_allowed:
             chatbot.anonymous_allowed = config.anonymous_allowed
             chatbot.updated_by = author
