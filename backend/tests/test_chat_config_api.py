@@ -4,6 +4,7 @@ from httpx import AsyncClient
 from pydantic import SecretStr
 
 from app.core.config import Settings
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.services.chat_config import ChatConfig, ChatConfigRepository
 from tests.conftest import ScriptedLLM, set_config
 
@@ -105,7 +106,7 @@ async def test_welcome_message_is_not_sent_to_the_model(
 
 async def test_repository_ignores_malformed_values(app: FastAPI) -> None:
     async with app.state.sessionmaker() as session:
-        repo = ChatConfigRepository(session)
+        repo = ChatConfigRepository(session, DEFAULT_CHATBOT_ID)
         await repo.save(ChatConfig(welcome_message="", suggested_questions=list("abcdefg")), "x")
         config = await repo.get()
 

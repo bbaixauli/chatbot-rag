@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.runtime_config import RuntimeConfig, StaticConfig
-from app.db.models import Document, DocumentKind, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
 from app.services.backends import build_vector_store, close_vector_store
 from app.services.category_names import detect_categories, named_categories
@@ -614,7 +614,9 @@ async def print_prompt_estimate(
     """Tamaño del prompt que enviaría el chat para la pregunta, sin historial (#73), y
     apartados citados en ella que se añadirían completos (#74)."""
     async with sessionmaker() as session:
-        base_prompt = await PromptRepository(session, settings.default_system_prompt).current()
+        base_prompt = await PromptRepository(
+            session, settings.default_system_prompt, DEFAULT_CHATBOT_ID
+        ).current()
     # Con los mismos caracteres por token que el chat (#102).
     tokens = await TokenCalibration(sessionmaker).estimator(config.llm)
     system_tokens = tokens.message_tokens(ChatMessage("system", base_prompt.content))

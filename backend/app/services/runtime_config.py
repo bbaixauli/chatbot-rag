@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.runtime_config import GROUPS, ConfigGroup, RuntimeConfig
 from app.core.secrets import SecretCipher, SecretUnreadableError
-from app.db.models import AppSetting, SystemPromptVersion, utcnow
+from app.db.models import DEFAULT_CHATBOT_ID, AppSetting, SystemPromptVersion, utcnow
 from app.db.session import DATABASE_NOT_READY, build_engine, build_sessionmaker
 
 logger = logging.getLogger(__name__)
@@ -231,10 +231,21 @@ class ConfigStore:
         """`CHATBOT_DEFAULT_SYSTEM_PROMPT` pasa a ser la primera versión del prompt."""
         if "default_system_prompt" not in self._settings.model_fields_set:
             return
-        if await session.scalar(select(SystemPromptVersion.id).limit(1)) is not None:
+        if (
+            await session.scalar(
+                select(SystemPromptVersion.id)
+                .where(SystemPromptVersion.chatbot_id == DEFAULT_CHATBOT_ID)
+                .limit(1)
+            )
+            is not None
+        ):
             return
         session.add(
-            SystemPromptVersion(content=self._settings.default_system_prompt, created_by=ENV_AUTHOR)
+            SystemPromptVersion(
+                chatbot_id=DEFAULT_CHATBOT_ID,
+                content=self._settings.default_system_prompt,
+                created_by=ENV_AUTHOR,
+            )
         )
 
 

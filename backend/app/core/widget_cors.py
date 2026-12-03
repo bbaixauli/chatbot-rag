@@ -13,6 +13,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.db.session import DATABASE_NOT_READY
 from app.services.widget import WidgetRepository
 
@@ -79,7 +80,7 @@ class WidgetCorsMiddleware:
             return False
         try:
             async with sessionmaker() as session:
-                widget = await WidgetRepository(session).get()
+                widget = await WidgetRepository(session, DEFAULT_CHATBOT_ID).get()
         except DATABASE_NOT_READY:
             return False
         return widget.allows(origin)

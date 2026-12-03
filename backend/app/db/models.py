@@ -14,10 +14,14 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Table,
     Text,
+    UniqueConstraint,
+    event,
     false,
     text,
 )
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -46,6 +50,46 @@ class ScopeSource(StrEnum):
     DETECTED = "detected"  # nombrados en la pregunta
 
 
+# Chatbot predeterminado: lo crea la migración (o la creación de las tablas, en los tests).
+DEFAULT_CHATBOT_ID = 1
+
+
+class Chatbot(Base):
+    """Chatbot de la aplicación (#130): sus textos, acceso y widget. Le pertenecen sus
+    documentos, categorías, conversaciones y versiones del prompt; la configuración del
+    modelo, la recuperación, la apariencia, etc. es de toda la aplicación."""
+
+    __tablename__ = "chatbots"
+    __table_args__ = (UniqueConstraint("slug", name="uq_chatbots_slug"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Identificador en las direcciones.
+    slug: Mapped[str] = mapped_column(String(50))
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    welcome_message: Mapped[str | None] = mapped_column(Text)
+    suggested_questions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Con LDAP, si se puede entrar sin cuenta.
+    anonymous_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Con LDAP, grupo cuyos miembros pueden usarlo (nulo: cualquier usuario).
+    ldap_group_dn: Mapped[str | None] = mapped_column(String(1000))
+    # Configuración del widget e icono (ver `services/widget.py`).
+    widget: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    widget_icon: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    updated_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+@event.listens_for(Chatbot.__table__, "after_create")
+def _create_default_chatbot(target: Table, connection: Connection, **_: Any) -> None:
+    """Al crear las tablas sin migraciones (tests). Con Alembic lo crea la migración."""
+    connection.execute(
+        target.insert().values(slug="general", title="Chatbot RAG", updated_by="sistema")
+    )
+
+
 class Conversation(Base):
     """Conversación del chat."""
 
@@ -54,6 +98,9 @@ class Conversation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     # Nulo/`anonymous` mientras no haya autenticación; preparado para LDAP.
     user_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    chatbot_id: Mapped[int] = mapped_column(
+        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
+    )
     title: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -101,9 +148,13 @@ class Category(Base):
     """Categoría para organizar los documentos (un solo nivel, #75)."""
 
     __tablename__ = "categories"
+    __table_args__ = (UniqueConstraint("chatbot_id", "name", name="uq_categories_chatbot_id_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
+    chatbot_id: Mapped[int] = mapped_column(
+        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
+    )
+    name: Mapped[str] = mapped_column(String(100))
     # Otros nombres con los que se reconoce en una pregunta («RRHH», #94).
     aliases: Mapped[list[str] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -113,8 +164,14 @@ class Document(Base):
     """Fichero subido para el RAG."""
 
     __tablename__ = "documents"
+    __table_args__ = (
+        UniqueConstraint("chatbot_id", "sha256", name="uq_documents_chatbot_id_sha256"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    chatbot_id: Mapped[int] = mapped_column(
+        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
+    )
     filename: Mapped[str] = mapped_column(String(255))
     # Lo que se muestra en las referencias y se pasa al indexar (#75). Por defecto, el de
     # los metadatos del fichero; si no tiene uno válido, el nombre del fichero.
@@ -124,7 +181,7 @@ class Document(Base):
     )
     kind: Mapped[str] = mapped_column(String(16))
     size_bytes: Mapped[int] = mapped_column(Integer)
-    sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    sha256: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default=DocumentStatus.PENDING.value)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
@@ -161,11 +218,14 @@ class Document(Base):
 
 
 class SystemPromptVersion(Base):
-    """Versión del prompt de sistema. La vigente es la más reciente."""
+    """Versión del prompt de sistema. La vigente es la más reciente del chatbot."""
 
     __tablename__ = "system_prompt_versions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chatbot_id: Mapped[int] = mapped_column(
+        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
+    )
     content: Mapped[str] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -271,6 +331,10 @@ class QuestionLog(Base):
     access_kind: Mapped[str] = mapped_column(String(16))
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), index=True
+    )
+    # Nulo si se borró el chatbot.
+    chatbot_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chatbots.id", ondelete="SET NULL"), index=True, default=DEFAULT_CHATBOT_ID
     )
     question: Mapped[str] = mapped_column(Text)
     answer: Mapped[str | None] = mapped_column(Text)

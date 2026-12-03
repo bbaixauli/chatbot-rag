@@ -16,7 +16,7 @@ from app.api.deps import DbSession, RuntimeConfigDep, SettingsDep
 from app.api.documents import DocumentsDep, document_file_response
 from app.core.auth import ANONYMOUS_DISPLAY_NAME, AdminDep
 from app.core.rate_limit import ChatRateLimit, client_key, rate_limit
-from app.db.models import AccessKind
+from app.db.models import DEFAULT_CHATBOT_ID, AccessKind
 from app.services.access import AccessRepository
 from app.services.appearance import (
     DEFAULT_COLORS,
@@ -87,7 +87,7 @@ SignerDep = Annotated[WidgetSigner, Depends(get_signer)]
 
 async def _usable(db: DbSession, config: RuntimeConfigDep) -> WidgetConfig:
     """Configuración del widget si se puede usar (activado y con acceso anónimo); si no, 403."""
-    widget = await WidgetRepository(db).get()
+    widget = await WidgetRepository(db, DEFAULT_CHATBOT_ID).get()
     access = await AccessRepository(db).get()
     if not availability(widget, access, config.users.auth_mode).available:
         raise HTTPException(status.HTTP_403_FORBIDDEN, UNAVAILABLE)
@@ -164,10 +164,10 @@ class WidgetChatRequest(BaseModel):
 async def get_widget_config(
     _: OriginDep, db: DbSession, config: RuntimeConfigDep
 ) -> WidgetPublicOut:
-    repo = WidgetRepository(db)
+    repo = WidgetRepository(db, DEFAULT_CHATBOT_ID)
     widget = await repo.get()
     appearance = await AppearanceRepository(db).get()
-    chat = await ChatConfigRepository(db).get()
+    chat = await ChatConfigRepository(db, DEFAULT_CHATBOT_ID).get()
     return WidgetPublicOut(
         title=widget.title,
         button_label=widget.button_label,
@@ -254,7 +254,7 @@ async def widget_chat(
 
 @public_router.get("/icon", response_class=Response)
 async def get_widget_icon(db: DbSession) -> Response:
-    icon = await WidgetRepository(db).get_icon()
+    icon = await WidgetRepository(db, DEFAULT_CHATBOT_ID).get_icon()
     if icon is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No hay icono configurado")
     return Response(
@@ -309,7 +309,7 @@ class WidgetAdminOut(BaseModel):
 
 
 async def _admin_out(db: DbSession, config: RuntimeConfigDep) -> WidgetAdminOut:
-    repo = WidgetRepository(db)
+    repo = WidgetRepository(db, DEFAULT_CHATBOT_ID)
     widget = await repo.get()
     state = availability(widget, await AccessRepository(db).get(), config.users.auth_mode)
     return WidgetAdminOut(
@@ -342,7 +342,7 @@ async def update_widget(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Indica al menos un origen permitido para activar el widget",
         )
-    await WidgetRepository(db).save(widget, admin.username)
+    await WidgetRepository(db, DEFAULT_CHATBOT_ID).save(widget, admin.username)
     await db.commit()
     logger.info(
         "Widget %s",
@@ -364,7 +364,7 @@ async def upload_widget_icon(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc).replace("El logo", "El icono")
         ) from exc
-    await WidgetRepository(db).save_icon(icon, admin.username)
+    await WidgetRepository(db, DEFAULT_CHATBOT_ID).save_icon(icon, admin.username)
     await db.commit()
     return await _admin_out(db, config)
 
@@ -374,6 +374,6 @@ async def delete_widget_icon(
     _: AdminDep, db: DbSession, config: RuntimeConfigDep
 ) -> WidgetAdminOut:
     """Vuelve al icono por defecto (el del propio widget)."""
-    await WidgetRepository(db).delete_icon()
+    await WidgetRepository(db, DEFAULT_CHATBOT_ID).delete_icon()
     await db.commit()
     return await _admin_out(db, config)

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.runtime_config import MAX_CHARS_PER_TOKEN, MIN_CHARS_PER_TOKEN, RuntimeConfig
 from app.db.models import (
+    DEFAULT_CHATBOT_ID,
     AccessKind,
     Document,
     Message,
@@ -262,7 +263,7 @@ class ChatService:
                 conversation.id, self._config.chat.history_max_messages + 1
             )
             system_prompt = await PromptRepository(
-                session, self._settings.default_system_prompt
+                session, self._settings.default_system_prompt, DEFAULT_CHATBOT_ID
             ).current()
             await session.commit()
             return PreparedChat(

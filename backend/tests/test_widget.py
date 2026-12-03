@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.core.auth import ANONYMOUS_SESSION_PREFIX
 from app.core.config import Settings
-from app.db.models import AppSetting, Conversation, QuestionLog
+from app.db.models import DEFAULT_CHATBOT_ID, Chatbot, Conversation, QuestionLog
 from app.services.access import AccessConfig
 from app.services.documents import BytesReader
 from app.services.widget import (
@@ -164,12 +164,11 @@ def test_validate_falls_back_to_default_texts() -> None:
 
 async def test_an_invalid_stored_value_disables_the_widget(app: FastAPI) -> None:
     async with app.state.sessionmaker() as session:
-        session.add(
-            AppSetting(key="widget", value={"enabled": True, "position": "x"}, updated_by="test")
-        )
+        chatbot = await session.get_one(Chatbot, DEFAULT_CHATBOT_ID)
+        chatbot.widget = {"enabled": True, "position": "x"}
         await session.commit()
-        assert await WidgetRepository(session).get() == WidgetConfig()
-        assert await WidgetRepository(session).delete_icon() is False
+        assert await WidgetRepository(session, DEFAULT_CHATBOT_ID).get() == WidgetConfig()
+        assert await WidgetRepository(session, DEFAULT_CHATBOT_ID).delete_icon() is False
 
 
 def test_tokens_with_an_unexpected_payload_are_rejected() -> None:
