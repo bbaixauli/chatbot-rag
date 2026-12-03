@@ -34,6 +34,7 @@ from app.core.config import Settings, get_settings
 from app.core.runtime_config import IndexingConfig
 from app.db.models import Category, Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
+from app.services.chatbots import ChatbotNotFoundError, chatbot_id_for
 from app.services.condense import condense_question
 from app.services.documents import document_file_path
 from app.services.embeddings import Embeddings, build_embeddings
@@ -120,15 +121,22 @@ def documents_from_folder(folder: Path) -> list[SourceDocument]:
     return documents
 
 
-async def documents_from_app(settings: Settings) -> list[SourceDocument]:
-    """Documentos indexados en la aplicación (base de datos y carpeta de subidas)."""
+async def documents_from_app(
+    settings: Settings, chatbot: str | None = None
+) -> list[SourceDocument]:
+    """Documentos indexados de un chatbot (por su identificador; sin indicarlo, el
+    predeterminado) (base de datos y carpeta de subidas)."""
     engine = build_engine(settings.resolved_database_url)
     try:
         async with build_sessionmaker(engine)() as session:
+            chatbot_id = await chatbot_id_for(session, chatbot)
             rows = await session.execute(
                 select(Document, Category.name)
                 .outerjoin(Category, Category.id == Document.category_id)
-                .where(Document.status == DocumentStatus.READY.value)
+                .where(
+                    Document.chatbot_id == chatbot_id,
+                    Document.status == DocumentStatus.READY.value,
+                )
             )
             documents = []
             for row, category in rows.all():
@@ -521,6 +529,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--documents", type=Path, help="carpeta con los documentos (por defecto, los de la app)"
     )
+    parser.add_argument(
+        "--chatbot", help="identificador del chatbot (por defecto, el predeterminado)"
+    )
     parser.add_argument("--chunk-sizes", type=_int_list, help="p. ej. 1000,2000,3000")
     parser.add_argument("--overlaps", type=_int_list, help="p. ej. 200,400")
     parser.add_argument("--top-k", type=_int_list, default=[3, 5, 8])
@@ -553,7 +564,7 @@ async def main_async(
     documents = (
         documents_from_folder(args.documents)
         if args.documents
-        else await documents_from_app(settings)
+        else await documents_from_app(settings, args.chatbot)
     )
     config = await load_runtime_config(settings)
 
@@ -592,7 +603,11 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - envolt
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    return asyncio.run(main_async(argv or sys.argv[1:], get_settings(), sys.stdout, sys.stderr))
+    try:
+        return asyncio.run(main_async(argv or sys.argv[1:], get_settings(), sys.stdout, sys.stderr))
+    except ChatbotNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

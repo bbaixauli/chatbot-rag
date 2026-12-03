@@ -246,6 +246,13 @@ class Retriever:
         self._store = store
         self._config = config
 
+    def for_chatbot(self, chatbot_id: int) -> "Retriever":
+        """El buscador de los documentos de un chatbot."""
+        store = self._store.for_chatbot(chatbot_id)
+        if store is self._store:
+            return self
+        return Retriever(self._embeddings, store, self._config)
+
     async def is_empty(self) -> bool:
         """True si no hay nada indexado (o el índice no responde)."""
         try:

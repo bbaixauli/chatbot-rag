@@ -11,7 +11,7 @@ from httpx import AsyncClient
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.db.models import Document, DocumentStatus, utcnow
+from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentStatus, utcnow
 from app.services.tasks import REFRESH_DOCUMENT
 from app.services.web import WebFetcher
 from app.services.web_refresh import schedule_due, scheduler_loop
@@ -56,7 +56,7 @@ async def admin(client: AsyncClient) -> AsyncClient:
 
 async def add(app: FastAPI, server: Server, url: str = URL, body: str = OLD, **headers: str) -> str:
     server.page(url, page(body), "text/html; charset=utf-8", **headers)
-    result = await app.state.documents.add_url(url, "admin")
+    result = await app.state.documents.add_url(url, "admin", chatbot_id=DEFAULT_CHATBOT_ID)
     await app.state.tasks.drain()
     document_id: str = result.document.id
     return document_id
@@ -247,7 +247,9 @@ async def test_documents_being_indexed_or_uploaded_are_skipped(
     requests = len(server.requests)
 
     await refresh(app, document_id)
-    upload = await app.state.documents.upload("a.md", _Bytes(b"# Hola"), "admin")
+    upload = await app.state.documents.upload(
+        "a.md", _Bytes(b"# Hola"), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.documents.refresh(upload.document.id)
     await app.state.documents.refresh("no-existe")
 
@@ -381,7 +383,9 @@ async def test_check_now_from_the_administration(
     assert (listed["source_error"], listed["source_not_found"]) == (None, 0)
     assert "60 euros" in await stored_text(app, document_id)
 
-    upload = await app.state.documents.upload("a.md", _Bytes(b"# Hola"), "admin")
+    upload = await app.state.documents.upload(
+        "a.md", _Bytes(b"# Hola"), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     not_web = await admin.post(f"/api/v1/admin/documents/{upload.document.id}/refresh")
     assert not_web.status_code == 422
     assert not_web.json()["detail"] == "El documento no se añadió por su dirección web"

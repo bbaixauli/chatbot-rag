@@ -14,7 +14,7 @@ from sqlalchemy import text
 
 from app import backup, worker
 from app.core.config import Settings
-from app.db.models import Document, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentStatus
 from app.services import backends
 from app.services import documents as documents_service
 from app.services.documents import DocumentService
@@ -155,7 +155,9 @@ async def test_api_with_arq_enqueues_instead_of_indexing(app: FastAPI, settings:
         async def read(self, size: int = -1) -> bytes:
             return self._data.read(size)
 
-    result = await service.upload("guia.md", Upload(MARKDOWN.encode()), "admin")
+    result = await service.upload(
+        "guia.md", Upload(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     assert result.document is not None
     document_id = result.document.id
 
@@ -189,6 +191,7 @@ async def test_reindex_requested_while_a_job_is_running_is_not_lost(
     )
     async with app.state.sessionmaker() as session:
         document = Document(
+            chatbot_id=DEFAULT_CHATBOT_ID,
             filename="guia.md",
             title="guia.md",
             kind="markdown",
@@ -220,6 +223,7 @@ async def test_worker_indexes_documents_into_qdrant(
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     async with app.state.sessionmaker() as session:
         document = Document(
+            chatbot_id=DEFAULT_CHATBOT_ID,
             filename="guia.md",
             title="guia.md",
             kind="markdown",
@@ -261,6 +265,7 @@ async def test_worker_refreshes_web_documents_and_queues_their_indexing(
     url = "https://intranet/gastos"
     async with app.state.sessionmaker() as session:
         document = Document(
+            chatbot_id=DEFAULT_CHATBOT_ID,
             filename="gastos.html",
             title="Gastos",
             kind="web",
@@ -370,6 +375,7 @@ async def test_dimension_mismatch_is_reported_to_the_admin(
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     async with app.state.sessionmaker() as session:
         document = Document(
+            chatbot_id=DEFAULT_CHATBOT_ID,
             filename="guia.md",
             title="guia.md",
             kind="markdown",

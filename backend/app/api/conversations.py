@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, status
 from app.api.deps import DbSession
 from app.api.schemas import ConversationCreate, ConversationOut, ConversationUpdate, MessageOut
 from app.core.auth import CurrentUserDep
-from app.db.models import Conversation
+from app.db.models import DEFAULT_CHATBOT_ID, Conversation
 from app.services.conversations import DEFAULT_TITLE, ConversationRepository
 from app.services.scope import ScopeError, category_names, document_refs, resolve_scope
 
@@ -31,7 +31,7 @@ async def create_conversation(
     body: ConversationCreate, db: DbSession, user: CurrentUserDep
 ) -> Conversation:
     title = (body.title or "").strip() or DEFAULT_TITLE
-    conversation = await ConversationRepository(db).create(user.id, title)
+    conversation = await ConversationRepository(db).create(user.id, DEFAULT_CHATBOT_ID, title)
     await db.commit()
     return conversation
 

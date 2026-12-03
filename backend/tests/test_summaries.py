@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from app.core.config import Settings
 from app.core.runtime_config import RuntimeConfig
 from app.db.base import Base
-from app.db.models import Document
+from app.db.models import DEFAULT_CHATBOT_ID, Document
 from app.diagnose import main as diagnose
 from app.evaluation import documents_from_app
 from app.main import create_app
@@ -162,7 +162,9 @@ async def admin(client: AsyncClient) -> AsyncClient:
 
 
 async def _upload(app: FastAPI) -> str:
-    result = await app.state.documents.upload("NOR-013_control.md", Reader(NORMA.encode()), "admin")
+    result = await app.state.documents.upload(
+        "NOR-013_control.md", Reader(NORMA.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document_id: str = result.document.id
     return document_id

@@ -9,7 +9,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.db.base import Base
-from app.db.models import Document
+from app.db.models import DEFAULT_CHATBOT_ID, Document
 from app.diagnose import (
     cosine,
     diagnose_document,
@@ -214,9 +214,13 @@ async def _prepare(settings: Settings, extra: dict[str, str] | None = None) -> N
     async with application.router.lifespan_context(application):
         async with application.state.engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
-        await application.state.documents.upload("guia.md", _Reader(MARKDOWN), "admin")
+        await application.state.documents.upload(
+            "guia.md", _Reader(MARKDOWN), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+        )
         for filename, content in (extra or {}).items():
-            await application.state.documents.upload(filename, _Reader(content), "admin")
+            await application.state.documents.upload(
+                filename, _Reader(content), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+            )
         await application.state.tasks.drain()
 
 

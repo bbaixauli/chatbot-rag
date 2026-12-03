@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.db.models import Document, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentStatus
 from app.main import create_app
 from app.services.documents import safe_filename
 from app.services.embeddings import EmbeddingError
@@ -272,6 +272,7 @@ async def test_pending_documents_resume_on_startup(settings: Settings, app: Fast
     async with app.state.sessionmaker() as session:
         session.add(
             Document(
+                chatbot_id=DEFAULT_CHATBOT_ID,
                 id="d1",
                 filename="a.md",
                 title="a.md",

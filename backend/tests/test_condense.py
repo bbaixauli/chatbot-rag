@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from app.core.config import Settings
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.services.condense import build_condense_messages, condense_question
 from app.services.llm import ChatMessage, FakeLLMClient, TokenUsage
 from tests.conftest import ScriptedLLM, parse_sse, set_config
@@ -118,7 +119,9 @@ async def _record_queries(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> list
 async def test_follow_up_questions_are_condensed_before_searching(
     app: FastAPI, client: AsyncClient, llm: RecordingLLM, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    await app.state.documents.upload("guia.md", Bytes(MARKDOWN.encode()), "admin")
+    await app.state.documents.upload(
+        "guia.md", Bytes(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     queries = await _record_queries(app, monkeypatch)
 
@@ -137,7 +140,9 @@ async def test_condensing_can_be_disabled(
     app: FastAPI, client: AsyncClient, llm: RecordingLLM, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await set_config(app, "rag", condense_question=False)
-    await app.state.documents.upload("guia.md", Bytes(MARKDOWN.encode()), "admin")
+    await app.state.documents.upload(
+        "guia.md", Bytes(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     queries = await _record_queries(app, monkeypatch)
 

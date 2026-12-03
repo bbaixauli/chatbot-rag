@@ -17,7 +17,7 @@ from sqlalchemy import select
 from app.api.config import _check_tokenizer
 from app.core.config import Settings
 from app.core.runtime_config import LlmConfig, RuntimeConfig, StaticConfig
-from app.db.models import QuestionLog
+from app.db.models import DEFAULT_CHATBOT_ID, QuestionLog
 from app.services.chat import corrected_estimator
 from app.services.llm import DEFAULT_TLS, ChatMessage
 from app.services.prompt_budget import TokenEstimator
@@ -247,7 +247,9 @@ def settings(settings: Settings) -> Settings:
 
 
 async def _index(app: FastAPI) -> None:
-    await app.state.documents.upload("normas.md", Bytes(DOCUMENT.encode()), "admin")
+    await app.state.documents.upload(
+        "normas.md", Bytes(DOCUMENT.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
 
 

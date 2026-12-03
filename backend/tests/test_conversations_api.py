@@ -55,7 +55,7 @@ async def test_unknown_conversation_returns_404(client: AsyncClient) -> None:
 
 async def test_other_users_conversations_are_hidden(app: FastAPI, client: AsyncClient) -> None:
     async with app.state.sessionmaker() as session:
-        other = await ConversationRepository(session).create("otro-usuario", "Privada")
+        other = await ConversationRepository(session).create("otro-usuario", 1, "Privada")
         await session.commit()
 
     assert (await client.get("/api/v1/conversations")).json() == []

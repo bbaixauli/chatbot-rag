@@ -97,7 +97,7 @@ async def test_llm_error_emits_error_event_and_skips_answer(
 
 async def test_conversation_deleted_while_streaming(app: FastAPI, settings: Settings) -> None:
     service = ChatService(app.state.sessionmaker, ScriptedLLM(), settings, app.state.config.current)
-    prepared = await service.prepare("anonymous", None, "hola")
+    prepared = await service.prepare("anonymous", None, "hola", chatbot_id=1)
     stream = service.stream(prepared)
     await anext(stream)  # evento `conversation`
 

@@ -234,7 +234,9 @@ async def test_cancelled_answers_are_logged(
     app: FastAPI, settings: Settings, llm: ScriptedLLM
 ) -> None:
     service = ChatService(app.state.sessionmaker, llm, settings, app.state.config.current)
-    prepared = await service.prepare("anonymous", None, "Me voy antes de la respuesta")
+    prepared = await service.prepare(
+        "anonymous", None, "Me voy antes de la respuesta", chatbot_id=1
+    )
     stream = cast(AsyncGenerator[str], service.stream(prepared))
     await anext(stream)  # evento «conversation»
     await stream.aclose()  # la persona cierra la conexión
@@ -250,6 +252,7 @@ async def test_answer_after_conversation_deleted_keeps_texts(app: FastAPI) -> No
         session_id="s",
         user_id="anonymous",
         access_kind="shared",
+        chatbot_id=1,
         conversation_id="no-existe",
         question="¿Algo?",
         status=QuestionStatus.OK,
@@ -264,7 +267,7 @@ async def test_logging_problems_never_break_the_chat(caplog: pytest.LogCaptureFi
     def broken() -> Any:
         raise RuntimeError("BD caída")
 
-    record = QuestionRecord(datetime.now(UTC), None, None, "shared", None, "¿Algo?")
+    record = QuestionRecord(datetime.now(UTC), None, None, "shared", 1, None, "¿Algo?")
     await record_question(broken, record)  # type: ignore[arg-type]
     assert "No se pudo registrar" in caplog.text
 

@@ -484,7 +484,9 @@ async def test_sources_link_to_signed_originals(
     llm: ScriptedLLM,
 ) -> None:
     await configure(admin_client)
-    result = await app.state.documents.upload("guia.md", BytesReader(MARKDOWN.encode()), "admin")
+    result = await app.state.documents.upload(
+        "guia.md", BytesReader(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document_id = result.document.id
     llm.chunks = ["Tienes 23 días de vacaciones [1]."]
@@ -516,7 +518,9 @@ async def test_regular_chat_sources_have_no_signed_link(
     app: FastAPI, admin_client: AsyncClient, llm: ScriptedLLM
 ) -> None:
     await configure(admin_client)
-    await app.state.documents.upload("guia.md", BytesReader(MARKDOWN.encode()), "admin")
+    await app.state.documents.upload(
+        "guia.md", BytesReader(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     llm.chunks = ["Tienes 23 días de vacaciones [1]."]
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as browser:

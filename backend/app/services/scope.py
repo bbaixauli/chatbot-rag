@@ -72,11 +72,11 @@ class Scope:
         }
 
 
-async def indexed_documents(session: AsyncSession) -> list[ScopeDocument]:
-    """Documentos indexados (los que se pueden nombrar en una pregunta)."""
+async def indexed_documents(session: AsyncSession, chatbot_id: int) -> list[ScopeDocument]:
+    """Documentos indexados del chatbot (los que se pueden nombrar en una pregunta)."""
     rows = await session.execute(
         select(Document.id, Document.filename, Document.title).where(
-            Document.status == DocumentStatus.READY.value
+            Document.chatbot_id == chatbot_id, Document.status == DocumentStatus.READY.value
         )
     )
     return [ScopeDocument(*row) for row in rows.all()]
@@ -98,25 +98,30 @@ async def detected_scope(
     return Scope(list(documents), with_documents, list(dict.fromkeys(ids)))
 
 
-async def _existing(session: AsyncSession, ids: Sequence[str]) -> dict[str, ScopeDocument]:
-    """Documentos que existen, por id."""
+async def _existing(
+    session: AsyncSession, ids: Sequence[str], chatbot_id: int
+) -> dict[str, ScopeDocument]:
+    """Documentos del chatbot que existen, por id."""
     if not ids:
         return {}
     rows = await session.execute(
-        select(Document.id, Document.filename, Document.title).where(Document.id.in_(set(ids)))
+        select(Document.id, Document.filename, Document.title).where(
+            Document.chatbot_id == chatbot_id, Document.id.in_(set(ids))
+        )
     )
     return {row[0]: ScopeDocument(*row) for row in rows.all()}
 
 
 async def _existing_categories(
-    session: AsyncSession, ids: Sequence[int]
+    session: AsyncSession, ids: Sequence[int], chatbot_id: int | None = None
 ) -> dict[int, ScopeCategory]:
-    """Categorías que existen, por id."""
+    """Categorías que existen (solo del chatbot, si se indica), por id."""
     if not ids:
         return {}
-    rows = await session.execute(
-        select(Category.id, Category.name).where(Category.id.in_(set(ids)))
-    )
+    query = select(Category.id, Category.name).where(Category.id.in_(set(ids)))
+    if chatbot_id is not None:
+        query = query.where(Category.chatbot_id == chatbot_id)
+    rows = await session.execute(query)
     return {row[0]: ScopeCategory(*row) for row in rows.all()}
 
 
@@ -169,7 +174,7 @@ async def _documents(
 ) -> list[ScopeDocument]:
     if requested is not None:
         ids = list(dict.fromkeys(requested))
-        names = await _existing(session, ids)
+        names = await _existing(session, ids, conversation.chatbot_id)
         missing = [document_id for document_id in ids if document_id not in names]
         if missing:
             raise ScopeError(f"Documentos no disponibles: {', '.join(missing)}")
@@ -177,7 +182,7 @@ async def _documents(
         return [names[document_id] for document_id in ids]
 
     stored = conversation.document_ids or []
-    names = await _existing(session, stored)
+    names = await _existing(session, stored, conversation.chatbot_id)
     kept = [document_id for document_id in stored if document_id in names]
     if kept != stored:
         conversation.document_ids = kept or None
@@ -189,7 +194,7 @@ async def _categories(
 ) -> list[ScopeCategory]:
     if requested is not None:
         ids = list(dict.fromkeys(requested))
-        found = await _existing_categories(session, ids)
+        found = await _existing_categories(session, ids, conversation.chatbot_id)
         missing = [str(category_id) for category_id in ids if category_id not in found]
         if missing:
             raise ScopeError(f"Categorías no disponibles: {', '.join(missing)}")
@@ -197,7 +202,7 @@ async def _categories(
         return [found[category_id] for category_id in ids]
 
     stored = conversation.category_ids or []
-    found = await _existing_categories(session, stored)
+    found = await _existing_categories(session, stored, conversation.chatbot_id)
     kept = [category_id for category_id in stored if category_id in found]
     if kept != stored:
         conversation.category_ids = kept or None

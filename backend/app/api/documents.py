@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app.api.deps import DbSession
 from app.api.schemas import PublicDocumentOut
 from app.core.auth import AdminDep, CurrentUserDep
-from app.db.models import Category, Document, DocumentKind, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Category, Document, DocumentKind, DocumentStatus
 from app.services.documents import DocumentService, UploadError, is_archive
 from app.services.web import MAX_URL_LENGTH
 
@@ -125,17 +125,19 @@ async def _document_out(service: DocumentService, document: Document) -> Documen
 
 @router.get("", response_model=list[DocumentOut])
 async def list_documents(_: AdminDep, service: DocumentsDep) -> list[DocumentOut]:
-    outdated = await service.outdated_ids()
+    outdated = await service.outdated_ids(DEFAULT_CHATBOT_ID)
     return [
         DocumentOut.model_validate(document).model_copy(
             update={"outdated": document.id in outdated}
         )
-        for document in await service.list()
+        for document in await service.list(DEFAULT_CHATBOT_ID)
     ]
 
 
-async def _check_category(service: DocumentService, category_id: int | None) -> None:
-    if category_id is not None and not await service.category_exists(category_id):
+async def _check_category(
+    service: DocumentService, category_id: int | None, chatbot_id: int
+) -> None:
+    if category_id is not None and not await service.category_exists(category_id, chatbot_id):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "La categoría no existe")
 
 
@@ -153,7 +155,7 @@ async def upload_documents(
     `archive`). Todos van a la categoría `category_id` (si se indica) y, con
     `use_filename`, toman como título el nombre del fichero en lugar del de sus metadatos.
     """
-    await _check_category(service, category_id)
+    await _check_category(service, category_id, DEFAULT_CHATBOT_ID)
     results: list[UploadResultOut] = []
     for file in files:
         filename = file.filename or "documento"
@@ -163,6 +165,7 @@ async def upload_documents(
                     filename,
                     file,
                     admin.username,
+                    chatbot_id=DEFAULT_CHATBOT_ID,
                     use_filename=use_filename,
                     category_id=category_id,
                 )
@@ -185,6 +188,7 @@ async def upload_documents(
                 filename,
                 file,
                 admin.username,
+                chatbot_id=DEFAULT_CHATBOT_ID,
                 use_filename=use_filename,
                 category_id=category_id,
             )
@@ -207,7 +211,7 @@ async def upload_documents(
 async def add_urls(body: UrlsIn, admin: AdminDep, service: DocumentsDep) -> list[UploadResultOut]:
     """Descarga y da de alta los documentos de varias direcciones web (un resultado por
     dirección, en el mismo orden; `filename` es la dirección)."""
-    await _check_category(service, body.category_id)
+    await _check_category(service, body.category_id, DEFAULT_CHATBOT_ID)
     semaphore = asyncio.Semaphore(URL_CONCURRENCY)
 
     async def add(url: str) -> UploadResultOut:
@@ -216,6 +220,7 @@ async def add_urls(body: UrlsIn, admin: AdminDep, service: DocumentsDep) -> list
                 result = await service.add_url(
                     url,
                     admin.username,
+                    chatbot_id=DEFAULT_CHATBOT_ID,
                     use_filename=body.use_filename,
                     category_id=body.category_id,
                 )
@@ -240,7 +245,7 @@ async def add_urls(body: UrlsIn, admin: AdminDep, service: DocumentsDep) -> list
 
 @router.get("/stats", response_model=StatsOut)
 async def index_stats(_: AdminDep, service: DocumentsDep, request: Request) -> StatsOut:
-    stats = await service.stats()
+    stats = await service.stats(DEFAULT_CHATBOT_ID)
     return StatsOut(
         documents=stats.documents,
         chunks=stats.chunks,
@@ -283,7 +288,8 @@ async def update_document(
             )
         changes["title"] = title
     if "category_id" in changes:
-        await _check_category(service, changes["category_id"])
+        current = await _get_or_404(service, document_id)
+        await _check_category(service, changes["category_id"], current.chatbot_id)
     document = await service.update(document_id, changes)
     if document is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Documento no encontrado")
@@ -379,7 +385,10 @@ async def list_indexed_documents(db: DbSession, _: CurrentUserDep) -> list[Publi
             Document.category_id,
         )
         .outerjoin(Category, Document.category_id == Category.id)
-        .where(Document.status == DocumentStatus.READY.value)
+        .where(
+            Document.chatbot_id == DEFAULT_CHATBOT_ID,
+            Document.status == DocumentStatus.READY.value,
+        )
     )
     documents = [
         PublicDocumentOut(

@@ -31,15 +31,16 @@ from datetime import UTC, datetime, timedelta
 from typing import TextIO
 
 import numpy as np
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.runtime_config import RuntimeConfig, StaticConfig
-from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentKind, DocumentStatus
+from app.db.models import Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
 from app.services.backends import build_vector_store, close_vector_store
 from app.services.category_names import detect_categories, named_categories
+from app.services.chatbots import ChatbotNotFoundError, chatbot_id_for
 from app.services.document_names import detect_documents
 from app.services.documents import document_file_path
 from app.services.embeddings import EmbeddingError, Embeddings, build_embeddings
@@ -168,31 +169,38 @@ class DocumentReport:
 
 
 async def find_documents(
-    sessionmaker: async_sessionmaker[AsyncSession], selectors: Sequence[str], all_documents: bool
+    sessionmaker: async_sessionmaker[AsyncSession],
+    selectors: Sequence[str],
+    all_documents: bool,
+    chatbot_id: int | None = None,
 ) -> list[Document]:
     """Documentos por id o por parte del nombre o del título (o todos los indexados con
-    `all_documents`)."""
+    `all_documents`), de un chatbot o de todos."""
+    in_chatbot = true() if chatbot_id is None else Document.chatbot_id == chatbot_id
     async with sessionmaker() as session:
         if all_documents:
             result = await session.scalars(
                 select(Document)
-                .where(Document.status == DocumentStatus.READY.value)
+                .where(in_chatbot, Document.status == DocumentStatus.READY.value)
                 .order_by(Document.filename)
             )
             return list(result)
         found: dict[str, Document] = {}
         for selector in selectors:
-            document = await session.get(Document, selector)
+            document = await session.scalar(
+                select(Document).where(in_chatbot, Document.id == selector)
+            )
             matches = (
                 [document]
                 if document is not None
                 else list(
                     await session.scalars(
                         select(Document).where(
+                            in_chatbot,
                             or_(
                                 Document.filename.contains(selector),
                                 Document.title.contains(selector),
-                            )
+                            ),
                         )
                     )
                 )
@@ -610,12 +618,13 @@ async def print_prompt_estimate(
     retriever: Retriever,
     scope_ids: Sequence[str] | None,
     out: TextIO,
+    chatbot_id: int,
 ) -> None:
     """Tamaño del prompt que enviaría el chat para la pregunta, sin historial (#73), y
     apartados citados en ella que se añadirían completos (#74)."""
     async with sessionmaker() as session:
         base_prompt = await PromptRepository(
-            session, settings.default_system_prompt, DEFAULT_CHATBOT_ID
+            session, settings.default_system_prompt, chatbot_id
         ).current()
     # Con los mismos caracteres por token que el chat (#102).
     tokens = await TokenCalibration(sessionmaker).estimator(config.llm)
@@ -841,18 +850,19 @@ async def _detected_scope(
     config: RuntimeConfig,
     question: str,
     out: TextIO,
+    chatbot_id: int,
 ) -> list[str] | None:
     """Documentos en que buscaría el chat por los documentos (#58) y categorías (#94) que
     nombra la pregunta, si cada detección está activada; `None` si no se limita."""
     rag = config.rag
     async with sessionmaker() as session:
         documents = (
-            detect_documents([question], await indexed_documents(session))
+            detect_documents([question], await indexed_documents(session, chatbot_id))
             if rag.detect_document_names
             else []
         )
         categories = (
-            detect_categories([question], await named_categories(session))
+            detect_categories([question], await named_categories(session, chatbot_id))
             if rag.detect_category_names
             else []
         )
@@ -879,14 +889,22 @@ async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
     store = build_vector_store(settings)
     embeddings = build_embeddings(config)
     try:
-        if args.command == "query":
+        async with build_sessionmaker(engine)() as session:
+            # `index` revisa los de todos si no se indica.
+            chatbot_id = (
+                await chatbot_id_for(session, args.chatbot)
+                if args.chatbot or args.command == "query"
+                else None
+            )
+        if chatbot_id is not None and args.command == "query":
+            chatbot_store = store.for_chatbot(chatbot_id)
             selected = (
-                await find_documents(build_sessionmaker(engine), args.document, False)
+                await find_documents(build_sessionmaker(engine), args.document, False, chatbot_id)
                 if args.document
                 else []
             )
             scope = (
-                await find_documents(build_sessionmaker(engine), args.scope, False)
+                await find_documents(build_sessionmaker(engine), args.scope, False, chatbot_id)
                 if args.scope
                 else None
             )
@@ -898,11 +916,11 @@ async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
                 # Como el chat: si la pregunta nombra documentos o categorías, se busca solo
                 # en ellos.
                 scope_ids = await _detected_scope(
-                    build_sessionmaker(engine), config, args.question, out
+                    build_sessionmaker(engine), config, args.question, out, chatbot_id
                 )
             limit = config.rag.full_document_max_chars
             if scope_ids and len(scope_ids) == 1 and limit:
-                parts = await full_document_sources(store, scope_ids[0], limit)
+                parts = await full_document_sources(chatbot_store, scope_ids[0], limit)
                 if parts:
                     chars = sum(len(part.text) for part in parts)
                     print(
@@ -921,14 +939,15 @@ async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
                 config,
                 settings,
                 build_sessionmaker(engine),
-                Retriever(embeddings, store, StaticConfig(config)),
+                Retriever(embeddings, chatbot_store, StaticConfig(config)),
                 scope_ids,
                 out,
+                chatbot_id,
             )
             hits = await diagnose_query(
                 args.question,
                 config,
-                store,
+                chatbot_store,
                 embeddings,
                 args.top,
                 full_ranking=bool(selected),
@@ -936,7 +955,9 @@ async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
             )
             print_query_report(args.question, hits, out, args.top, selected)
             return 0
-        documents = await find_documents(build_sessionmaker(engine), args.documents, args.all)
+        documents = await find_documents(
+            build_sessionmaker(engine), args.documents, args.all, chatbot_id
+        )
         if not documents:
             print("No hay documentos indexados.", file=out)
             return 0
@@ -951,7 +972,7 @@ async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
                 document,
                 settings,
                 config,
-                store,
+                store.for_chatbot(document.chatbot_id),
                 embeddings,
                 min_similarity=args.min_similarity,
                 max_chunks=args.max_chunks,
@@ -1011,6 +1032,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DOCUMENTO",
         help="Busca solo en este documento, como el chat al limitar la búsqueda (se puede repetir)",
     )
+    for command in (index, query):
+        command.add_argument("--chatbot", metavar="ID", help="Identificador del chatbot")
     tokens = commands.add_parser(
         "tokens",
         help="Compara el tamaño estimado del prompt con el que contó el servidor, por modelo",
@@ -1038,7 +1061,7 @@ def main(
     out = out or sys.stdout
     try:
         return asyncio.run(run(args, settings or get_settings(), out))
-    except (DiagnoseError, EmbeddingError, VectorStoreError) as exc:
+    except (ChatbotNotFoundError, DiagnoseError, EmbeddingError, VectorStoreError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

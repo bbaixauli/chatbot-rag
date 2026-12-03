@@ -19,7 +19,7 @@ from app.core.config import Settings
 from app.core.runtime_config import GROUPS, LlmConfig, RuntimeConfig, StaticConfig
 from app.core.secrets import SecretCipher, SecretUnreadableError
 from app.db.base import Base
-from app.db.models import AppSetting, Document, SystemPromptVersion
+from app.db.models import DEFAULT_CHATBOT_ID, AppSetting, Document, SystemPromptVersion
 from app.db.session import build_engine, build_sessionmaker
 from app.main import create_app
 from app.services.embeddings import ConfigurableEmbeddings, LocalEmbeddings
@@ -423,7 +423,9 @@ async def test_reindex_warning_and_blocking(
         return result
 
     monkeypatch.setattr(app.state.embeddings, "embed", held_embed)
-    await app.state.documents.upload("guia.md", Reader(MARKDOWN.encode()), "admin")
+    await app.state.documents.upload(
+        "guia.md", Reader(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     # Mientras se indexa no se puede cambiar el troceado ni el modelo.
     busy = await admin.put(f"{URL}/embeddings", json={"model": "otro"})
     assert busy.status_code == 409
@@ -446,7 +448,9 @@ async def test_reindex_warning_and_blocking(
 
 
 async def test_preprocessing_changes_require_reindexing(app: FastAPI, admin: AsyncClient) -> None:
-    upload = await app.state.documents.upload("guia.md", Reader(MARKDOWN.encode()), "admin")
+    upload = await app.state.documents.upload(
+        "guia.md", Reader(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document = await app.state.documents.get(upload.document.id)
     assert document.preprocessing == "v1;lineas=0.5;relleno;contexto"

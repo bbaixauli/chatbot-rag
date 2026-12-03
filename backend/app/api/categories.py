@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.deps import DbSession
 from app.core.auth import AdminDep
-from app.db.models import Category
+from app.db.models import DEFAULT_CHATBOT_ID, Category
 from app.services.categories import (
     MAX_ALIASES,
     MAX_CATEGORY_LENGTH,
@@ -54,14 +54,14 @@ def _conflict(exc: CategoryError) -> HTTPException:
 async def get_categories(_: AdminDep, db: DbSession) -> list[CategoryOut]:
     return [
         CategoryOut(id=c.id, name=c.name, documents=c.documents, aliases=c.aliases)
-        for c in await list_categories(db)
+        for c in await list_categories(db, DEFAULT_CHATBOT_ID)
     ]
 
 
 @router.post("", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 async def add_category(body: CategoryIn, _: AdminDep, db: DbSession) -> CategoryOut:
     try:
-        category = await create_category(db, body.name, body.aliases)
+        category = await create_category(db, DEFAULT_CHATBOT_ID, body.name, body.aliases)
     except CategoryError as exc:
         raise _conflict(exc) from exc
     await db.commit()
@@ -80,7 +80,7 @@ async def update_category(
     except CategoryError as exc:
         raise _conflict(exc) from exc
     await db.commit()
-    info = next(c for c in await list_categories(db) if c.id == category_id)
+    info = next(c for c in await list_categories(db, category.chatbot_id) if c.id == category_id)
     return CategoryOut(id=info.id, name=info.name, documents=info.documents, aliases=info.aliases)
 
 

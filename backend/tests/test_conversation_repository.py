@@ -27,7 +27,7 @@ def test_make_title(text: str, expected: str) -> None:
 async def test_recent_messages_with_zero_limit(app: FastAPI) -> None:
     async with app.state.sessionmaker() as session:
         repo = ConversationRepository(session)
-        conversation = await repo.create("u")
+        conversation = await repo.create("u", 1)
         assert await repo.recent_messages(conversation.id, 0) == []
 
 

@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.core.config import Settings
-from app.db.models import Conversation, QuestionLog
+from app.db.models import DEFAULT_CHATBOT_ID, Conversation, QuestionLog
 from tests.conftest import ScriptedLLM, parse_sse, set_config
 from tests.factories import MARKDOWN
 
@@ -38,7 +38,9 @@ def settings(settings: Settings) -> Settings:
 
 
 async def _index(app: FastAPI, filename: str, content: str) -> str:
-    result = await app.state.documents.upload(filename, Bytes(content.encode()), "admin")
+    result = await app.state.documents.upload(
+        filename, Bytes(content.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document_id: str = result.document.id
     return document_id
@@ -192,7 +194,9 @@ async def test_update_conversation_scope(app: FastAPI, client: AsyncClient) -> N
 async def test_public_list_of_indexed_documents(app: FastAPI, client: AsyncClient) -> None:
     await _index(app, "Normativa.md", MARKDOWN)
     await _index(app, "dietas.md", DIETAS)
-    broken = await app.state.documents.upload("roto.pdf", Bytes(b"no es un pdf"), "admin")
+    broken = await app.state.documents.upload(
+        "roto.pdf", Bytes(b"no es un pdf"), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
 
     response = await client.get("/api/v1/documents")

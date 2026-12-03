@@ -41,8 +41,10 @@ class ConversationRepository:
             return None
         return conversation
 
-    async def create(self, user_id: str, title: str = DEFAULT_TITLE) -> Conversation:
-        conversation = Conversation(user_id=user_id, title=title)
+    async def create(
+        self, user_id: str, chatbot_id: int, title: str = DEFAULT_TITLE
+    ) -> Conversation:
+        conversation = Conversation(user_id=user_id, chatbot_id=chatbot_id, title=title)
         self._session.add(conversation)
         await self._session.flush()
         return conversation

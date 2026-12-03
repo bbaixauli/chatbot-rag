@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.core.config import Settings
 from app.core.runtime_config import LlmConfig, RuntimeConfig, StaticConfig
-from app.db.models import QuestionLog
+from app.db.models import DEFAULT_CHATBOT_ID, QuestionLog
 from app.services.chat import TOO_LARGE_MESSAGE
 from app.services.dashboard import trim_label
 from app.services.embeddings import FakeEmbeddings
@@ -63,7 +63,9 @@ def settings(settings: Settings) -> Settings:
 
 
 async def _index(app: FastAPI, content: str = DOCUMENT) -> str:
-    result = await app.state.documents.upload("normas.md", Bytes(content.encode()), "admin")
+    result = await app.state.documents.upload(
+        "normas.md", Bytes(content.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document_id: str = result.document.id
     return document_id

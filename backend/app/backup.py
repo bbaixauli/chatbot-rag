@@ -248,7 +248,7 @@ async def reset_external_index(settings: Settings) -> None:
     api_key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None
     store = QdrantVectorStore.from_url(settings.qdrant_url, api_key, settings.qdrant_collection)
     try:
-        await store.reset()
+        await store.reset_all()
     finally:
         await store.close()
 

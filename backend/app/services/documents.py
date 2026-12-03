@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 from weakref import WeakValueDictionary
 
-from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -111,6 +111,11 @@ class IndexStats:
     outdated: int
 
 
+def _in_chatbot(chatbot_id: int | None) -> ColumnElement[bool]:
+    """Condición de los documentos de un chatbot (o de todos)."""
+    return true() if chatbot_id is None else Document.chatbot_id == chatbot_id
+
+
 def _as_utc(moment: datetime) -> datetime:
     """SQLite devuelve las fechas sin zona horaria (guardadas en UTC) y otras bases de
     datos con ella: se normalizan para poder compararlas."""
@@ -196,10 +201,11 @@ class DocumentService:
         content: AsyncReadable,
         uploaded_by: str,
         *,
+        chatbot_id: int,
         use_filename: bool = False,
         category_id: int | None = None,
     ) -> UploadResult:
-        """Guarda el fichero, detecta duplicados y programa su indexación.
+        """Guarda el fichero en el chatbot, detecta duplicados (en él) y programa su indexación.
 
         El título es el de los metadatos del fichero o, si no tiene uno válido o se pide
         con `use_filename`, el nombre del fichero. Un duplicado se devuelve tal cual (sin
@@ -213,7 +219,13 @@ class DocumentService:
                 "Excel y OpenDocument)"
             )
         return await self._save(
-            name, kind, content, uploaded_by, use_filename=use_filename, category_id=category_id
+            name,
+            kind,
+            content,
+            uploaded_by,
+            chatbot_id=chatbot_id,
+            use_filename=use_filename,
+            category_id=category_id,
         )
 
     async def add_url(
@@ -221,6 +233,7 @@ class DocumentService:
         url: str,
         uploaded_by: str,
         *,
+        chatbot_id: int,
         use_filename: bool = False,
         category_id: int | None = None,
     ) -> UploadResult:
@@ -235,7 +248,11 @@ class DocumentService:
         except WebError as exc:
             raise UploadError(str(exc)) from exc
         async with self._sessionmaker() as session:
-            existing = await session.scalar(select(Document).where(Document.source_url == url))
+            existing = await session.scalar(
+                select(Document).where(
+                    Document.chatbot_id == chatbot_id, Document.source_url == url
+                )
+            )
         if existing is not None:
             return UploadResult(existing, duplicate=True)
         max_bytes = config.indexing.upload_max_mb * 1024 * 1024
@@ -249,6 +266,7 @@ class DocumentService:
             kind,
             BytesReader(body),
             uploaded_by,
+            chatbot_id=chatbot_id,
             use_filename=use_filename,
             category_id=category_id,
             title=title,
@@ -373,13 +391,15 @@ class DocumentService:
                     return
                 same = await session.scalar(
                     select(Document.title).where(
-                        Document.sha256 == digest, Document.id != document_id
+                        Document.chatbot_id == document.chatbot_id,
+                        Document.sha256 == digest,
+                        Document.id != document_id,
                     )
                 )
                 now = utcnow()
                 document.source_checked_at = now
                 if same is not None:
-                    # `sha256` es único: se conserva la versión anterior.
+                    # `sha256` es único en el chatbot: se conserva la versión anterior.
                     document.source_error = f"El contenido nuevo es el mismo que el de «{same}»"
                     await session.commit()
                     return
@@ -416,7 +436,11 @@ class DocumentService:
             document = await session.get(Document, document_id)
             if document is None:
                 return
-            same = await session.scalar(select(Document.title).where(Document.sha256 == digest))
+            same = await session.scalar(
+                select(Document.title).where(
+                    Document.chatbot_id == document.chatbot_id, Document.sha256 == digest
+                )
+            )
             document.source_checked_at = checked_at
             document.source_error = (
                 f"El contenido nuevo es el mismo que el de «{same}»"
@@ -432,6 +456,7 @@ class DocumentService:
         content: AsyncReadable,
         uploaded_by: str,
         *,
+        chatbot_id: int,
         use_filename: bool,
         category_id: int | None,
         title: str | None = None,
@@ -451,10 +476,15 @@ class DocumentService:
             elif title is None:
                 title = await asyncio.to_thread(extract_title, temp, kind)
             async with self._sessionmaker() as session:
-                existing = await session.scalar(select(Document).where(Document.sha256 == digest))
+                existing = await session.scalar(
+                    select(Document).where(
+                        Document.chatbot_id == chatbot_id, Document.sha256 == digest
+                    )
+                )
                 if existing is not None:
                     return UploadResult(existing, duplicate=True)
                 document = Document(
+                    chatbot_id=chatbot_id,
                     filename=name,
                     title=title or name,
                     category_id=category_id,
@@ -478,7 +508,9 @@ class DocumentService:
                     # del mismo lote, #72) se ha guardado entre la consulta y el alta.
                     await session.rollback()
                     existing = await session.scalar(
-                        select(Document).where(Document.sha256 == digest)
+                        select(Document).where(
+                            Document.chatbot_id == chatbot_id, Document.sha256 == digest
+                        )
                     )
                     if existing is None:
                         raise
@@ -497,6 +529,7 @@ class DocumentService:
         content: AsyncReadable,
         uploaded_by: str,
         *,
+        chatbot_id: int,
         use_filename: bool = False,
         category_id: int | None = None,
     ) -> list[ArchiveEntryResult]:
@@ -526,6 +559,7 @@ class DocumentService:
                                 PurePosixPath(member.name).name,
                                 MemberReader(stream),
                                 uploaded_by,
+                                chatbot_id=chatbot_id,
                                 use_filename=use_filename,
                                 category_id=category_id,
                             )
@@ -599,10 +633,10 @@ class DocumentService:
             )
         return updated_at is not None and _as_utc(updated_at) == claim
 
-    async def _remove_chunks(self, document_id: str) -> None:
+    async def _remove_chunks(self, store: VectorStore, document_id: str) -> None:
         """Quita el documento del índice; si no responde, el trabajo termina igualmente."""
         try:
-            await self._store.delete_document(document_id)
+            await store.delete_document(document_id)
         except Exception:
             logger.warning("No se pudo quitar %s del índice", document_id, exc_info=True)
 
@@ -613,6 +647,7 @@ class DocumentService:
                 return
             document.status = DocumentStatus.PROCESSING.value
             document.error = None
+            store = self._store.for_chatbot(document.chatbot_id)
             claim = _next_request_time(document.updated_at)
             document.updated_at = claim
             # `chunk_count` es 0 si no hay versión anterior en el índice (nuevo, con error o
@@ -664,8 +699,8 @@ class DocumentService:
             # Se sustituyen los fragmentos sin dejar el documento fuera del índice en ningún
             # momento (importante al reindexar): primero se escriben y luego se borran los
             # que sobran de la versión anterior.
-            await self._store.add(document_id, filename, chunks, vectors)
-            await self._store.delete_chunks_from(document_id, len(chunks))
+            await store.add(document_id, filename, chunks, vectors)
+            await store.delete_chunks_from(document_id, len(chunks))
             chunk_count = len(chunks)
         except ParseError as exc:
             error, unreadable = str(exc), True
@@ -710,7 +745,7 @@ class DocumentService:
                 "summary_error": summary_error,
             }
             if await self._is_current(document_id, claim):
-                await self._remove_chunks(document_id)
+                await self._remove_chunks(store, document_id)
         async with self._sessionmaker() as session:
             # Solo si sigue siendo el último trabajo: en una sola sentencia, para no pisar una
             # petición hecha entre la comprobación y el guardado.
@@ -724,7 +759,7 @@ class DocumentService:
             await session.commit()
             exists = saved is not None or await session.get(Document, document_id) is not None
         if not exists:  # borrado mientras se procesaba
-            await self._remove_chunks(document_id)
+            await self._remove_chunks(store, document_id)
 
     @staticmethod
     async def _summary(
@@ -745,14 +780,19 @@ class DocumentService:
             logger.warning("Documento «%s» indexado sin resumen: %s", filename, exc)
             return None, str(exc)
 
-    async def list(self) -> list[Document]:
+    async def list(self, chatbot_id: int | None = None) -> list[Document]:
+        """Documentos del chatbot (o de todos)."""
         async with self._sessionmaker() as session:
-            result = await session.scalars(select(Document).order_by(Document.created_at.desc()))
+            result = await session.scalars(
+                select(Document).where(_in_chatbot(chatbot_id)).order_by(Document.created_at.desc())
+            )
             return list(result)
 
-    async def category_exists(self, category_id: int) -> bool:
+    async def category_exists(self, category_id: int, chatbot_id: int) -> bool:
+        """Si la categoría existe y es del chatbot."""
         async with self._sessionmaker() as session:
-            return await session.get(Category, category_id) is not None
+            category = await session.get(Category, category_id)
+            return category is not None and category.chatbot_id == chatbot_id
 
     async def get(self, document_id: str) -> Document | None:
         async with self._sessionmaker() as session:
@@ -784,9 +824,10 @@ class DocumentService:
             if document is None:
                 return False
             path = self.file_path(document)
+            store = self._store.for_chatbot(document.chatbot_id)
             await session.delete(document)
             await session.commit()
-        await self._store.delete_document(document_id)
+        await store.delete_document(document_id)
         path.unlink(missing_ok=True)
         return True
 
@@ -802,26 +843,31 @@ class DocumentService:
         await self._schedule(document_id, document.updated_at)
         return document
 
-    async def reindex_outdated(self) -> int:
-        """Reindexa los documentos desactualizados (sin vaciar el índice)."""
-        ids = await self.outdated_ids()
+    async def reindex_outdated(self, chatbot_id: int | None = None) -> int:
+        """Reindexa los documentos desactualizados, del chatbot o de todos (sin vaciarlo)."""
+        ids = await self.outdated_ids(chatbot_id)
         for document_id in sorted(ids):
             await self.reindex(document_id)
         return len(ids)
 
-    async def reindex_all(self) -> int:
-        """Vacía el índice y vuelve a indexar todos los documentos.
+    async def reindex_all(self, chatbot_id: int | None = None) -> int:
+        """Vacía el índice y vuelve a indexar los documentos (del chatbot o de todos).
 
         Vaciarlo antes es imprescindible tras cambiar el modelo de embeddings (cambia la
         dimensión de los vectores) y evita que varios workers lo hagan a la vez. Hasta que
         terminen, el chat responde sin esos documentos.
         """
-        await self._store.reset()
+        if chatbot_id is None:
+            await self._store.reset_all()
+        else:
+            await self._store.for_chatbot(chatbot_id).reset()
         async with self._sessionmaker() as session:
             # Ya no hay versión anterior que conservar si falla la indexación.
-            await session.execute(update(Document).values(chunk_count=0))
+            await session.execute(
+                update(Document).where(_in_chatbot(chatbot_id)).values(chunk_count=0)
+            )
             await session.commit()
-        documents = await self.list()
+        documents = await self.list(chatbot_id)
         for document in documents:
             await self.reindex(document.id)
         return len(documents)
@@ -889,25 +935,30 @@ class DocumentService:
             ]
         return and_(Document.status == DocumentStatus.READY.value, or_(*changed))
 
-    async def outdated_ids(self) -> set[str]:
+    async def outdated_ids(self, chatbot_id: int | None = None) -> set[str]:
         """Documentos indexados que hay que reindexar."""
         indexing = self._config.current.indexing
         async with self._sessionmaker() as session:
             result = await session.scalars(
                 select(Document.id)
                 .outerjoin(Category, Document.category_id == Category.id)
-                .where(self._outdated(indexing, self._embeddings.model_name))
+                .where(
+                    _in_chatbot(chatbot_id),
+                    self._outdated(indexing, self._embeddings.model_name),
+                )
             )
             return set(result)
 
-    async def stats(self) -> IndexStats:
+    async def stats(self, chatbot_id: int | None = None) -> IndexStats:
         indexing = self._config.current.indexing
         model_name = self._embeddings.model_name
         async with self._sessionmaker() as session:
             rows = await session.execute(
                 select(
                     Document.status, func.count(), func.coalesce(func.sum(Document.chunk_count), 0)
-                ).group_by(Document.status)
+                )
+                .where(_in_chatbot(chatbot_id))
+                .group_by(Document.status)
             )
             by_status = {}
             chunks = 0
@@ -919,7 +970,7 @@ class DocumentService:
                 select(func.count())
                 .select_from(Document)
                 .outerjoin(Category, Document.category_id == Category.id)
-                .where(self._outdated(indexing, model_name))
+                .where(_in_chatbot(chatbot_id), self._outdated(indexing, model_name))
             )
         return IndexStats(
             documents=sum(by_status.values()),

@@ -75,9 +75,13 @@ class NamedCategory:
     aliases: list[str] = field(default_factory=list)
 
 
-async def named_categories(session: AsyncSession) -> list[NamedCategory]:
-    """Categorías con sus otros nombres (las que se pueden nombrar en una pregunta)."""
-    rows = await session.execute(select(Category.id, Category.name, Category.aliases))
+async def named_categories(session: AsyncSession, chatbot_id: int) -> list[NamedCategory]:
+    """Categorías del chatbot con sus otros nombres (las que se pueden nombrar en una pregunta)."""
+    rows = await session.execute(
+        select(Category.id, Category.name, Category.aliases).where(
+            Category.chatbot_id == chatbot_id
+        )
+    )
     return [NamedCategory(id, name, list(aliases or [])) for id, name, aliases in rows.all()]
 
 

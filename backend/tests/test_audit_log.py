@@ -106,7 +106,11 @@ async def test_records_a_conversation_deleted_while_answering(
 
     service = ChatService(app.state.sessionmaker, llm, settings, app.state.config.current)
     prepared = await service.prepare(
-        "anonymous", None, "¿Algo?", requester=Requester(ip="10.0.0.7", display_name="Ana")
+        "anonymous",
+        None,
+        "¿Algo?",
+        chatbot_id=1,
+        requester=Requester(ip="10.0.0.7", display_name="Ana"),
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         await c.delete(f"/api/v1/conversations/{prepared.conversation_id}")

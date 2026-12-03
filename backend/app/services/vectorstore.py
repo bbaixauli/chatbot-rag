@@ -1,6 +1,8 @@
 """Almacén vectorial de fragmentos (implementación con ChromaDB embebido)."""
 
 import asyncio
+import copy
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +14,7 @@ import numpy.typing as npt
 from chromadb.api.client import Client
 from chromadb.config import Settings as ChromaSettings
 
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.services.ingestion.chunker import Chunk
 
 
@@ -67,8 +70,30 @@ class VectorStoreError(Exception):
     """Error del índice con un mensaje comprensible para la administración."""
 
 
+def collection_name(base: str, chatbot_id: int) -> str:
+    """Colección de un chatbot: el predeterminado usa la de siempre, sin sufijo."""
+    return base if chatbot_id == DEFAULT_CHATBOT_ID else f"{base}__{chatbot_id}"
+
+
+def is_chatbot_collection(base: str, name: str) -> bool:
+    """Si es la colección de un chatbot que no es el predeterminado."""
+    return re.fullmatch(rf"{re.escape(base)}__\d+", name) is not None
+
+
 class VectorStore(Protocol):
-    """Operaciones sobre el índice. Permite cambiar a Qdrant, pgvector, etc."""
+    """Operaciones sobre el índice. Permite cambiar a Qdrant, pgvector, etc.
+
+    Cada chatbot tiene su colección (#130): una búsqueda nunca puede devolver fragmentos de
+    otro. El índice que se crea al arrancar es el del chatbot predeterminado.
+    """
+
+    def for_chatbot(self, chatbot_id: int) -> "VectorStore":
+        """El índice de un chatbot (siempre el mismo objeto para el mismo chatbot)."""
+        ...
+
+    async def reset_all(self) -> None:
+        """Vacía el índice de todos los chatbots, incluidos los que ya no existen."""
+        ...
 
     async def add(
         self,
@@ -108,7 +133,7 @@ class VectorStore(Protocol):
     async def count(self) -> int: ...
 
     async def reset(self) -> None:
-        """Vacía el índice (antes de reindexarlo todo, p. ej. tras cambiar de modelo)."""
+        """Vacía el índice de este chatbot (antes de reindexarlo, p. ej. tras cambiar de modelo)."""
         ...
 
 
@@ -152,10 +177,33 @@ class ChromaVectorStore:
         else:
             path.mkdir(parents=True, exist_ok=True)
             self._client = chromadb.PersistentClient(path=str(path), settings=settings)
+        self._base = collection
+        self._stores: dict[int, ChromaVectorStore] = {DEFAULT_CHATBOT_ID: self}
+        self._closed = False
+        self._open(collection)
+
+    def _open(self, collection: str) -> None:
         self._collection = self._client.get_or_create_collection(
             collection, metadata={"hnsw:space": "cosine"}, embedding_function=None
         )
-        self._closed = False
+
+    def for_chatbot(self, chatbot_id: int) -> "ChromaVectorStore":
+        store = self._stores.get(chatbot_id)
+        if store is None:
+            # Mismo cliente y mismo registro, con otra colección.
+            store = copy.copy(self)
+            store._open(collection_name(self._base, chatbot_id))
+            self._stores[chatbot_id] = store
+        return store
+
+    async def reset_all(self) -> None:
+        for store in list(self._stores.values()):
+            await store.reset()
+        in_use = {store._collection.name for store in self._stores.values()}
+        for collection in await asyncio.to_thread(self._client.list_collections):
+            name = collection.name
+            if name not in in_use and is_chatbot_collection(self._base, name):
+                await asyncio.to_thread(self._client.delete_collection, name)
 
     async def close(self) -> None:
         """Libera el índice (Chroma comparte un sistema por ruta dentro del proceso: si no
