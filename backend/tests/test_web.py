@@ -22,7 +22,8 @@ from tests.web_server import Handler, Server
 
 URLS = "/api/v1/admin/documents/urls"
 
-PAGE = """<html><head><title>Política de gastos | Intranet</title></head><body>
+PAGE = """<html><head><title>Política de gastos | Intranet</title>
+<meta property="og:site_name" content="Intranet"></head><body>
 <header><nav><a href="/">Inicio</a> <a href="/rrhh">Recursos humanos</a></nav></header>
 <div class="cookies">Usamos cookies para mejorar tu experiencia. <button>Aceptar</button></div>
 <main><article>
@@ -457,7 +458,7 @@ def _page(head: str = "", body: str = "") -> str:
                 "<main><h2>Normativa de teletrabajo</h2>"
                 '<aside><h3 class="card-title">Enlaces de interés</h3></aside></main>',
             ),
-            "Normativa de teletrabajo",
+            "Normativa de teletrabajo - Ayuntamiento de Ejemplo",
         ),
         # Los metadatos de título tienen prioridad.
         (
@@ -476,15 +477,41 @@ def _page(head: str = "", body: str = "") -> str:
             ),
             "Registro de entrada",
         ),
-        # Sin og:site_name: la parte que coincide con el h1…
+        # …o al final, conservando los separadores propios del título.
         (
             _page(
-                "<title>Intranet » Vacaciones y permisos</title>", "<h1>Vacaciones y permisos</h1>"
+                '<meta name="application-name" content="Intranet">'
+                "<title>Ley 39/2015 | Procedimiento - Intranet</title>"
             ),
-            "Vacaciones y permisos",
+            "Ley 39/2015 | Procedimiento",
         ),
-        # …o la primera.
-        (_page("<title>Política de gastos | Intranet</title>"), "Política de gastos"),
+        # En medio, o si es todo el título, no se quita.
+        (
+            _page('<meta property="og:site_name" content="B"><title>Uno | B | Dos</title>'),
+            "Uno | B | Dos",
+        ),
+        (
+            _page('<meta property="og:site_name" content="Intranet"><title>Intranet</title>'),
+            "Intranet",
+        ),
+        # Un sitio que no está en el título no lo recorta.
+        (
+            _page('<meta property="og:site_name" content="Sede"><title>Uno | Dos</title>'),
+            "Uno | Dos",
+        ),
+        # Sin declarar el sitio, completo (#132): aunque ocupe varias líneas…
+        (
+            _page("<title> Ordenanza de Movilidad |\nTexto refundido\n</title>"),
+            "Ordenanza de Movilidad | Texto refundido",
+        ),
+        # …y sea cual sea el h1.
+        *(
+            (
+                _page("<title>Ordenanza | Texto refundido</title>", f"<h1>{h1}</h1>"),
+                "Ordenanza | Texto refundido",
+            )
+            for h1 in ("Ordenanza", "Texto refundido", "Ordenanza | Texto refundido", "Otro")
+        ),
         # Un guion dentro de una palabra no separa.
         (_page("<title>Teletrabajo semi-presencial</title>"), "Teletrabajo semi-presencial"),
         # Sin <title>: el único h1.

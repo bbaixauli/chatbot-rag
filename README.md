@@ -174,8 +174,8 @@ una por línea). El servidor los descarga: de las **páginas HTML** se guarda so
 principal, sin menús, cabeceras, pies ni avisos de cookies (con
 [trafilatura](https://trafilatura.readthedocs.io/)), en Markdown y con sus apartados; los PDF,
 Markdown y documentos de Office se guardan tal cual. El título de una página es el de sus
-metadatos (`og:title`…), o su `<title>` sin el nombre del sitio, o su único `<h1>`; el de los
-demás, el de sus metadatos. Las **referencias del chat enlazan a la dirección
+metadatos (`og:title`…), o su `<title>` (sin el nombre del sitio si la página lo declara en
+`og:site_name` o `application-name`), o su único `<h1>`; el de los demás, el de sus metadatos. Las **referencias del chat enlazan a la dirección
 original** (los PDF, a la página citada). Reindexar no vuelve a descargar.
 
 Por seguridad, solo se admiten direcciones `http` y `https` sin usuario ni contraseña (no hay
