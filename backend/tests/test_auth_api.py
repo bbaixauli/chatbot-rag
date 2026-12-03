@@ -105,7 +105,9 @@ async def test_wrong_credentials_and_directory_errors(app: FastAPI, client: Asyn
     assert bad.json()["detail"] == "Usuario o contraseña incorrectos"
 
     class Down:
-        async def authenticate_async(self, username: str, password: str) -> LdapUser:
+        async def authenticate_async(
+            self, username: str, password: str, _: object = ()
+        ) -> LdapUser:
             raise DirectoryUnavailableError("timeout")
 
     app.state.ldap = Down()
@@ -173,7 +175,9 @@ async def test_local_admin_account_still_works_without_asking_the_directory(
     app.state.settings.admin_password = SecretStr("emergencia")
 
     class MustNotBeCalled:
-        async def authenticate_async(self, username: str, password: str) -> LdapUser:
+        async def authenticate_async(
+            self, username: str, password: str, _: object = ()
+        ) -> LdapUser:
             raise AssertionError("la cuenta local no debe enviarse al directorio")
 
     app.state.ldap = MustNotBeCalled()

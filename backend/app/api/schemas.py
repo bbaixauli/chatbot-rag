@@ -32,7 +32,14 @@ class ConversationOut(BaseModel):
     category_ids: Annotated[list[int], BeforeValidator(lambda value: value or [])] = []
 
 
+class ConversationDetail(ConversationOut):
+    # Identificador de su chatbot.
+    chatbot: str
+
+
 class ConversationCreate(BaseModel):
+    # Identificador del chatbot; sin indicar, el predeterminado.
+    chatbot: str | None = Field(default=None, max_length=50)
     title: str | None = Field(default=None, max_length=200)
 
 
@@ -105,6 +112,8 @@ class ChatConfigOut(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    # Identificador del chatbot; sin indicar, el de la conversación o el predeterminado.
+    chatbot: str | None = Field(default=None, max_length=50)
     conversation_id: str | None = None
     message: str = Field(min_length=1)
     # Sin indicar: se mantiene la limitación guardada en la conversación.

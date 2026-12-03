@@ -5,6 +5,7 @@ Ver `app.services.widget` (diseño) y `app.core.widget_cors` (CORS de estas ruta
 
 import logging
 from typing import Annotated, Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
@@ -12,11 +13,12 @@ from pydantic import BaseModel, Field
 
 from app.api.appearance import LOGO_CSP
 from app.api.chat import LLMDep
+from app.api.chatbots import ChatbotSlug
 from app.api.deps import DbSession, RuntimeConfigDep, SettingsDep
-from app.api.documents import DocumentsDep, document_file_response
+from app.api.documents import DocumentsDep, document_file_response, document_not_found
 from app.core.auth import ANONYMOUS_DISPLAY_NAME, AdminDep
 from app.core.rate_limit import ChatRateLimit, client_key, rate_limit
-from app.db.models import DEFAULT_CHATBOT_ID, AccessKind
+from app.db.models import DEFAULT_CHATBOT_ID, AccessKind, Chatbot
 from app.services.access import AccessRepository
 from app.services.appearance import (
     DEFAULT_COLORS,
@@ -28,6 +30,7 @@ from app.services.appearance import (
 )
 from app.services.chat import ChatService, ConversationNotFoundError, Requester
 from app.services.chat_config import ChatConfigRepository
+from app.services.chatbots import find_chatbot
 from app.services.widget import (
     TOKEN_MAX_AGE_SECONDS,
     InvalidTokenError,
@@ -36,7 +39,7 @@ from app.services.widget import (
     WidgetIdentity,
     WidgetRepository,
     WidgetSigner,
-    availability,
+    chatbot_availability,
     normalize_origin,
     validate,
 )
@@ -85,13 +88,31 @@ def get_signer(request: Request) -> WidgetSigner:
 SignerDep = Annotated[WidgetSigner, Depends(get_signer)]
 
 
-async def _usable(db: DbSession, config: RuntimeConfigDep) -> WidgetConfig:
+async def widget_chatbot(db: DbSession, chatbot: ChatbotSlug = None) -> Chatbot:
+    """Chatbot del parámetro `chatbot` (sin él, el predeterminado); si no existe, 403, como si
+    su widget no estuviera disponible."""
+    found = await find_chatbot(db, chatbot)
+    if found is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, UNAVAILABLE)
+    return found
+
+
+WidgetChatbotDep = Annotated[Chatbot, Depends(widget_chatbot)]
+
+
+async def _check_usable(db: DbSession, config: RuntimeConfigDep, chatbot: Chatbot) -> WidgetConfig:
     """Configuración del widget si se puede usar (activado y con acceso anónimo); si no, 403."""
-    widget = await WidgetRepository(db, DEFAULT_CHATBOT_ID).get()
-    access = await AccessRepository(db).get()
-    if not availability(widget, access, config.users.auth_mode).available:
+    widget = await WidgetRepository(db, chatbot.id).get()
+    access = await AccessRepository(db, chatbot.id).get()
+    if not chatbot_availability(chatbot, widget, access, config.users.auth_mode).available:
         raise HTTPException(status.HTTP_403_FORBIDDEN, UNAVAILABLE)
     return widget
+
+
+async def _usable(
+    db: DbSession, config: RuntimeConfigDep, chatbot: WidgetChatbotDep
+) -> WidgetConfig:
+    return await _check_usable(db, config, chatbot)
 
 
 async def widget_origin(request: Request, widget: Annotated[WidgetConfig, Depends(_usable)]) -> str:
@@ -112,13 +133,15 @@ async def widget_origin(request: Request, widget: Annotated[WidgetConfig, Depend
 OriginDep = Annotated[str, Depends(widget_origin)]
 
 
-async def widget_identity(request: Request, origin: OriginDep, signer: SignerDep) -> WidgetIdentity:
+async def widget_identity(
+    request: Request, origin: OriginDep, chatbot: WidgetChatbotDep, signer: SignerDep
+) -> WidgetIdentity:
     """Visitante del token `Authorization: Bearer …`, emitido para este origen."""
     scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Falta el token del widget")
     try:
-        return signer.verify_session(token.strip(), origin)
+        return signer.verify_session(token.strip(), origin, chatbot.id)
     except InvalidTokenError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sesión caducada") from exc
 
@@ -126,9 +149,14 @@ async def widget_identity(request: Request, origin: OriginDep, signer: SignerDep
 IdentityDep = Annotated[WidgetIdentity, Depends(widget_identity)]
 
 
-async def _icon_url(repo: WidgetRepository) -> str | None:
+async def _icon_url(repo: WidgetRepository, chatbot: Chatbot) -> str | None:
     icon = await repo.get_icon()
-    return f"{ICON_PATH}?v={icon.version}" if icon else None
+    if icon is None:
+        return None
+    query = {"v": icon.version}
+    if chatbot.id != DEFAULT_CHATBOT_ID:
+        query["chatbot"] = chatbot.slug
+    return f"{ICON_PATH}?{urlencode(query)}"
 
 
 # --- Público ---
@@ -162,17 +190,17 @@ class WidgetChatRequest(BaseModel):
 
 @public_router.get("/config", response_model=WidgetPublicOut)
 async def get_widget_config(
-    _: OriginDep, db: DbSession, config: RuntimeConfigDep
+    _: OriginDep, db: DbSession, config: RuntimeConfigDep, chatbot: WidgetChatbotDep
 ) -> WidgetPublicOut:
-    repo = WidgetRepository(db, DEFAULT_CHATBOT_ID)
+    repo = WidgetRepository(db, chatbot.id)
     widget = await repo.get()
     appearance = await AppearanceRepository(db).get()
-    chat = await ChatConfigRepository(db, DEFAULT_CHATBOT_ID).get()
+    chat = await ChatConfigRepository(db, chatbot.id).get()
     return WidgetPublicOut(
         title=widget.title,
         button_label=widget.button_label,
         position=widget.position,
-        icon_url=await _icon_url(repo),
+        icon_url=await _icon_url(repo, chatbot),
         app_name=appearance.app_name,
         ai_notice=appearance.ai_notice,
         welcome_message=chat.welcome_message,
@@ -185,10 +213,10 @@ async def get_widget_config(
 
 @public_router.post("/session", response_model=WidgetSessionOut)
 async def new_widget_session(
-    origin: OriginDep, signer: SignerDep, _: WidgetSessionRateLimit
+    origin: OriginDep, chatbot: WidgetChatbotDep, signer: SignerDep, _: WidgetSessionRateLimit
 ) -> WidgetSessionOut:
     """Identidad anónima nueva: no ve las conversaciones de ninguna otra sesión."""
-    token, identity = signer.new_session(origin)
+    token, identity = signer.new_session(origin, chatbot.id)
     logger.info("Sesión del widget", extra={"user_id": identity.user_id, "origin": origin})
     return WidgetSessionOut(token=token, expires_in=TOKEN_MAX_AGE_SECONDS)
 
@@ -202,6 +230,7 @@ async def widget_chat(
     body: WidgetChatRequest,
     request: Request,
     identity: IdentityDep,
+    db: DbSession,
     signer: SignerDep,
     settings: SettingsDep,
     config: RuntimeConfigDep,
@@ -215,6 +244,9 @@ async def widget_chat(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "El mensaje está vacío")
     if len(text) > config.chat.max_message_length:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "El mensaje es demasiado largo")
+
+    # La respuesta puede tardar: no se retiene la conexión a la base de datos.
+    await db.commit()
 
     def file_link(document_id: str) -> str:
         return f"{WIDGET_PREFIX}/documents/{document_id}/file?t={signer.sign_document(document_id)}"
@@ -234,7 +266,7 @@ async def widget_chat(
             identity.user_id,
             body.conversation_id,
             text,
-            chatbot_id=DEFAULT_CHATBOT_ID,
+            chatbot_id=identity.chatbot_id,
             session_id=identity.session_id,
             access_kind=AccessKind.WIDGET,
             requester=Requester(
@@ -254,8 +286,8 @@ async def widget_chat(
 
 
 @public_router.get("/icon", response_class=Response)
-async def get_widget_icon(db: DbSession) -> Response:
-    icon = await WidgetRepository(db, DEFAULT_CHATBOT_ID).get_icon()
+async def get_widget_icon(db: DbSession, chatbot: WidgetChatbotDep) -> Response:
+    icon = await WidgetRepository(db, chatbot.id).get_icon()
     if icon is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No hay icono configurado")
     return Response(
@@ -276,13 +308,19 @@ async def view_widget_document(
     document_id: str,
     service: DocumentsDep,
     signer: SignerDep,
-    _: Annotated[WidgetConfig, Depends(_usable)],
+    db: DbSession,
+    config: RuntimeConfigDep,
     t: Annotated[str, Query(max_length=500)] = "",
 ) -> FileResponse:
     """Original de una fuente citada en el widget. Se abre en una pestaña nueva (sin el
-    origen de la web anfitriona ni sesión): lo autoriza la firma del enlace."""
+    origen de la web anfitriona ni sesión): lo autoriza la firma del enlace, mientras se pueda
+    usar el widget del chatbot del documento."""
     if not signer.verify_document(t, document_id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "El enlace no es válido o ha caducado")
+    document = await service.get(document_id)
+    if document is None:
+        raise document_not_found()
+    await _check_usable(db, config, await db.get_one(Chatbot, document.chatbot_id))
     return await document_file_response(service, document_id)
 
 
@@ -310,16 +348,18 @@ class WidgetAdminOut(BaseModel):
 
 
 async def _admin_out(db: DbSession, config: RuntimeConfigDep) -> WidgetAdminOut:
-    repo = WidgetRepository(db, DEFAULT_CHATBOT_ID)
+    chatbot = await db.get_one(Chatbot, DEFAULT_CHATBOT_ID)
+    repo = WidgetRepository(db, chatbot.id)
     widget = await repo.get()
-    state = availability(widget, await AccessRepository(db).get(), config.users.auth_mode)
+    access = await AccessRepository(db, chatbot.id).get()
+    state = chatbot_availability(chatbot, widget, access, config.users.auth_mode)
     return WidgetAdminOut(
         enabled=widget.enabled,
         allowed_origins=list(widget.allowed_origins),
         title=widget.title,
         button_label=widget.button_label,
         position=widget.position,
-        icon_url=await _icon_url(repo),
+        icon_url=await _icon_url(repo, chatbot),
         available=state.available,
         unavailable_reason=state.reason,
     )

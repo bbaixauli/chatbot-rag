@@ -60,10 +60,10 @@ async def test_start_and_widget_are_independent(app: FastAPI, other: int) -> Non
 async def test_anonymous_access_is_stored_in_the_chatbot(app: FastAPI) -> None:
     async with app.state.sessionmaker() as session:
         config = AccessConfig(anonymous_allowed=True, private_sessions=True)
-        await AccessRepository(session).save(config, "admin")
+        await AccessRepository(session, DEFAULT_CHATBOT_ID).save(config, "admin")
         await session.commit()
     async with app.state.sessionmaker() as session:
-        assert await AccessRepository(session).get() == config
+        assert await AccessRepository(session, DEFAULT_CHATBOT_ID).get() == config
         assert (await session.get_one(Chatbot, DEFAULT_CHATBOT_ID)).anonymous_allowed is True
         setting = await session.get_one(AppSetting, "access")
         assert setting.value == {"private_sessions": True}

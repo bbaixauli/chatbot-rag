@@ -251,7 +251,7 @@ async def test_directory_connection_check(
 async def test_directory_user_search_failure_is_reported(
     app: FastAPI, admin: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(self: LdapAuthenticator, username: str, password: str) -> Any:
+    def broken(self: LdapAuthenticator, username: str, password: str, _: Any = ()) -> Any:
         raise DirectoryUnavailableError("búsqueda rota")
 
     monkeypatch.setattr(LdapAuthenticator, "authenticate", broken)
