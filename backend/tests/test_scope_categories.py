@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.config import Settings
 from app.core.runtime_config import RagConfig
-from app.db.models import Category, Conversation, Document, QuestionLog
+from app.db.models import DEFAULT_CHATBOT_ID, Category, Conversation, Document, QuestionLog
 from app.services.embeddings import FakeEmbeddings
 from app.services.ingestion.chunker import Chunk
 from app.services.rag import min_score_for
@@ -47,7 +47,7 @@ def settings(settings: Settings) -> Settings:
 
 async def _category(app: FastAPI, name: str) -> int:
     async with app.state.sessionmaker() as db:
-        category = Category(name=name)
+        category = Category(chatbot_id=DEFAULT_CHATBOT_ID, name=name)
         db.add(category)
         await db.commit()
         return category.id
@@ -55,7 +55,11 @@ async def _category(app: FastAPI, name: str) -> int:
 
 async def _index(app: FastAPI, filename: str, content: str, category_id: int | None = None) -> str:
     result = await app.state.documents.upload(
-        filename, Bytes(content.encode()), "admin", category_id=category_id
+        filename,
+        Bytes(content.encode()),
+        "admin",
+        category_id=category_id,
+        chatbot_id=DEFAULT_CHATBOT_ID,
     )
     await app.state.tasks.drain()
     document_id: str = result.document.id

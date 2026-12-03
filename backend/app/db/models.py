@@ -98,9 +98,7 @@ class Conversation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     # Nulo/`anonymous` mientras no haya autenticación; preparado para LDAP.
     user_id: Mapped[str | None] = mapped_column(String(255), index=True)
-    chatbot_id: Mapped[int] = mapped_column(
-        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
-    )
+    chatbot_id: Mapped[int] = mapped_column(ForeignKey("chatbots.id"), index=True)
     title: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -151,9 +149,7 @@ class Category(Base):
     __table_args__ = (UniqueConstraint("chatbot_id", "name", name="uq_categories_chatbot_id_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    chatbot_id: Mapped[int] = mapped_column(
-        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
-    )
+    chatbot_id: Mapped[int] = mapped_column(ForeignKey("chatbots.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     # Otros nombres con los que se reconoce en una pregunta («RRHH», #94).
     aliases: Mapped[list[str] | None] = mapped_column(JSON)
@@ -169,9 +165,7 @@ class Document(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    chatbot_id: Mapped[int] = mapped_column(
-        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
-    )
+    chatbot_id: Mapped[int] = mapped_column(ForeignKey("chatbots.id"), index=True)
     filename: Mapped[str] = mapped_column(String(255))
     # Lo que se muestra en las referencias y se pasa al indexar (#75). Por defecto, el de
     # los metadatos del fichero; si no tiene uno válido, el nombre del fichero.
@@ -223,9 +217,7 @@ class SystemPromptVersion(Base):
     __tablename__ = "system_prompt_versions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    chatbot_id: Mapped[int] = mapped_column(
-        ForeignKey("chatbots.id"), index=True, default=DEFAULT_CHATBOT_ID
-    )
+    chatbot_id: Mapped[int] = mapped_column(ForeignKey("chatbots.id"), index=True)
     content: Mapped[str] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -334,7 +326,7 @@ class QuestionLog(Base):
     )
     # Nulo si se borró el chatbot.
     chatbot_id: Mapped[int | None] = mapped_column(
-        ForeignKey("chatbots.id", ondelete="SET NULL"), index=True, default=DEFAULT_CHATBOT_ID
+        ForeignKey("chatbots.id", ondelete="SET NULL"), index=True
     )
     question: Mapped[str] = mapped_column(Text)
     answer: Mapped[str | None] = mapped_column(Text)

@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import update
 
-from app.db.models import Document, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentStatus
 from app.services.documents import BytesReader, DocumentService
 from app.services.embeddings import EmbeddingError
 from app.services.tasks import InProcessTaskRunner
@@ -25,7 +25,9 @@ def service(app: FastAPI) -> DocumentService:
 @pytest.fixture
 async def document_id(app: FastAPI, service: DocumentService) -> str:
     """Documento ya indexado."""
-    result = await service.upload("guia.md", BytesReader(MARKDOWN.encode()), "admin")
+    result = await service.upload(
+        "guia.md", BytesReader(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document = await current(service, result.document.id)
     assert document.status == DocumentStatus.READY.value

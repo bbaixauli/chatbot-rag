@@ -4,6 +4,7 @@ Requiere el extra `escalado` (`uv sync --extra escalado`).
 """
 
 import asyncio
+import copy
 import logging
 import uuid
 from collections.abc import Sequence
@@ -11,12 +12,15 @@ from typing import Any
 
 from qdrant_client import AsyncQdrantClient, models
 
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.services.ingestion.chunker import Chunk
 from app.services.vectorstore import (
     SearchHit,
     StoredChunk,
     VectorStoreError,
+    collection_name,
     exact_search,
+    is_chatbot_collection,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,7 +39,7 @@ def point_id(document_id: str, chunk_index: int) -> str:
 
 
 class QdrantVectorStore:
-    """Colección de Qdrant con distancia coseno.
+    """Colección de Qdrant (una por chatbot) con distancia coseno.
 
     La colección se crea al indexar el primer fragmento, con la dimensión de sus vectores.
     Varios workers pueden intentar crearla a la vez: si otro se adelanta, se usa la suya.
@@ -45,7 +49,17 @@ class QdrantVectorStore:
 
     def __init__(self, client: AsyncQdrantClient, collection: str) -> None:
         self._client = client
-        self._collection = collection
+        self._collection = self._base = collection
+        self._stores: dict[int, QdrantVectorStore] = {DEFAULT_CHATBOT_ID: self}
+
+    def for_chatbot(self, chatbot_id: int) -> "QdrantVectorStore":
+        store = self._stores.get(chatbot_id)
+        if store is None:
+            # Mismo cliente y mismo registro, con otra colección.
+            store = copy.copy(self)
+            store._collection = collection_name(self._base, chatbot_id)
+            self._stores[chatbot_id] = store
+        return store
 
     @classmethod
     def from_url(cls, url: str, api_key: str | None, collection: str) -> "QdrantVectorStore":
@@ -260,6 +274,12 @@ class QdrantVectorStore:
         if not await self._client.collection_exists(self._collection):
             return 0
         return (await self._client.count(self._collection, exact=True)).count
+
+    async def reset_all(self) -> None:
+        for collection in (await self._client.get_collections()).collections:
+            name = collection.name
+            if name == self._base or is_chatbot_collection(self._base, name):
+                await self._client.delete_collection(name)
 
     async def reset(self) -> None:
         """Elimina la colección (p. ej. al restaurar una copia de seguridad)."""

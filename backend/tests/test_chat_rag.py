@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.core.config import Settings
-from app.db.models import QuestionLog
+from app.db.models import DEFAULT_CHATBOT_ID, QuestionLog
 from app.services.llm import ChatMessage, FakeLLMClient
 from app.services.prompt_budget import message_tokens
 from app.services.rag import NO_SOURCES_NOTE
@@ -36,7 +36,9 @@ def settings(settings: Settings) -> Settings:
 
 
 async def index(app: FastAPI, filename: str, data: bytes) -> str:
-    result = await app.state.documents.upload(filename, Bytes(data), "admin")
+    result = await app.state.documents.upload(
+        filename, Bytes(data), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document_id: str = result.document.id
     return document_id

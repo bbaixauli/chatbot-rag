@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from app.core.config import Settings
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.services.document_names import (
     detect_documents,
     document_codes,
@@ -98,7 +99,9 @@ def settings(settings: Settings) -> Settings:
 
 
 async def _index(app: FastAPI, filename: str, content: str) -> str:
-    result = await app.state.documents.upload(filename, Bytes(content.encode()), "admin")
+    result = await app.state.documents.upload(
+        filename, Bytes(content.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     document_id: str = result.document.id
     return document_id

@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.core.config import Settings
 from app.db.base import Base
-from app.db.models import Category, Document, QuestionLog
+from app.db.models import DEFAULT_CHATBOT_ID, Category, Document, QuestionLog
 from app.diagnose import main
 from app.main import create_app
 from app.services.category_names import (
@@ -215,7 +215,7 @@ class Bytes:
 
 async def _category(app: FastAPI, name: str, aliases: list[str] | None = None) -> int:
     async with app.state.sessionmaker() as db:
-        category = Category(name=name, aliases=aliases)
+        category = Category(chatbot_id=DEFAULT_CHATBOT_ID, name=name, aliases=aliases)
         db.add(category)
         await db.commit()
         return category.id
@@ -223,7 +223,11 @@ async def _category(app: FastAPI, name: str, aliases: list[str] | None = None) -
 
 async def _index(app: FastAPI, filename: str, content: str, category_id: int | None = None) -> str:
     result = await app.state.documents.upload(
-        filename, Bytes(content.encode()), "admin", category_id=category_id
+        filename,
+        Bytes(content.encode()),
+        "admin",
+        category_id=category_id,
+        chatbot_id=DEFAULT_CHATBOT_ID,
     )
     await app.state.tasks.drain()
     document_id: str = result.document.id

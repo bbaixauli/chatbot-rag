@@ -164,6 +164,7 @@ class QuestionRecord:
     session_id: str | None
     user_id: str | None
     access_kind: str
+    chatbot_id: int | None
     conversation_id: str | None
     question: str
     status: QuestionStatus = QuestionStatus.CANCELLED
@@ -216,6 +217,7 @@ async def record_question(
                     session_id=record.session_id,
                     user_id=record.user_id,
                     access_kind=record.access_kind,
+                    chatbot_id=record.chatbot_id,
                     conversation_id=conversation_id,
                     question=record.question,
                     answer=record.answer,

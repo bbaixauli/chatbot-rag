@@ -234,6 +234,7 @@ async def widget_chat(
             identity.user_id,
             body.conversation_id,
             text,
+            chatbot_id=DEFAULT_CHATBOT_ID,
             session_id=identity.session_id,
             access_kind=AccessKind.WIDGET,
             requester=Requester(

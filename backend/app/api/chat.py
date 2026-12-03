@@ -77,6 +77,7 @@ async def chat(
             user.id,
             body.conversation_id,
             text,
+            chatbot_id=DEFAULT_CHATBOT_ID,
             session_id=chat_session_id(request),
             access_kind=access_kind(config.users.auth_mode, user),
             requester=Requester(

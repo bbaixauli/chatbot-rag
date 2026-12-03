@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from app.core.config import Settings
 from app.core.runtime_config import StaticConfig
 from app.db.base import Base
+from app.db.models import DEFAULT_CHATBOT_ID
 from app.diagnose import main
 from app.main import create_app
 from app.services.chat import select_sources
@@ -171,8 +172,12 @@ class Bytes:
 async def test_chat_sends_the_whole_named_document(
     app: FastAPI, client: AsyncClient, llm: ScriptedLLM
 ) -> None:
-    result = await app.state.documents.upload("NOR-013 Control.md", Bytes(NORMA.encode()), "a")
-    await app.state.documents.upload("guia.md", Bytes(MARKDOWN.encode()), "admin")
+    result = await app.state.documents.upload(
+        "NOR-013 Control.md", Bytes(NORMA.encode()), "a", chatbot_id=DEFAULT_CHATBOT_ID
+    )
+    await app.state.documents.upload(
+        "guia.md", Bytes(MARKDOWN.encode()), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     await set_config(app, "rag", full_document_max_chars=5000)
     llm.chunks = ["Resumen: bloqueos [1] y altas [2]."]
@@ -198,7 +203,9 @@ async def _prepare(settings: Settings) -> None:
     async with application.router.lifespan_context(application):
         async with application.state.engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
-        await application.state.documents.upload("NOR-013 Control.md", Bytes(NORMA.encode()), "a")
+        await application.state.documents.upload(
+            "NOR-013 Control.md", Bytes(NORMA.encode()), "a", chatbot_id=DEFAULT_CHATBOT_ID
+        )
         await application.state.tasks.drain()
 
 

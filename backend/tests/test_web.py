@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.runtime_config import WebConfig
-from app.db.models import Document
+from app.db.models import DEFAULT_CHATBOT_ID, Document
 from app.services.web import WebError, WebFetcher, check_url, page_title
 from tests.conftest import ScriptedLLM, parse_sse, race_after_sha256_check, set_config
 from tests.factories import pdf_bytes
@@ -242,7 +242,11 @@ async def test_simultaneous_urls_with_the_same_content_are_duplicates(
     copies: list[Any] = []
 
     async def rival() -> None:
-        copies.append(await app.state.documents.add_url("https://intranet/copia", "admin"))
+        copies.append(
+            await app.state.documents.add_url(
+                "https://intranet/copia", "admin", chatbot_id=DEFAULT_CHATBOT_ID
+            )
+        )
 
     race_after_sha256_check(app, rival)
 

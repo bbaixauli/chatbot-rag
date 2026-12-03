@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.runtime_config import RuntimeConfig
-from app.db.models import Category, Document, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Category, Document, DocumentStatus
 from app.evaluation import (
     CaseResult,
     ChunkConfig,
@@ -205,13 +205,18 @@ async def test_documents_from_app(app: FastAPI, settings: Settings) -> None:
             chunk, self.data = self.data[:size], self.data[size:]
             return chunk
 
-    ready = await app.state.documents.upload("guia.md", Reader(b"# Hola\n\ntexto"), "admin")
-    gone = await app.state.documents.upload("borrado.md", Reader(b"# Otro\n\nmas"), "admin")
+    ready = await app.state.documents.upload(
+        "guia.md", Reader(b"# Hola\n\ntexto"), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
+    gone = await app.state.documents.upload(
+        "borrado.md", Reader(b"# Otro\n\nmas"), "admin", chatbot_id=DEFAULT_CHATBOT_ID
+    )
     await app.state.tasks.drain()
     app.state.documents.file_path(gone.document).unlink()
     async with app.state.sessionmaker() as session:
         session.add(
             Document(
+                chatbot_id=DEFAULT_CHATBOT_ID,
                 filename="pendiente.md",
                 title="pendiente.md",
                 kind="markdown",
@@ -384,11 +389,15 @@ async def test_evaluation_embeds_like_the_indexing(
     app: FastAPI, settings: Settings, embedded: list[str], tmp_path: Path
 ) -> None:
     async with app.state.sessionmaker() as session:
-        category = Category(name="Seguridad")
+        category = Category(chatbot_id=DEFAULT_CHATBOT_ID, name="Seguridad")
         session.add(category)
         await session.commit()
     await app.state.documents.upload(
-        "NOR-013_control.md", _Reader(NORMA.encode()), "admin", category_id=category.id
+        "NOR-013_control.md",
+        _Reader(NORMA.encode()),
+        "admin",
+        category_id=category.id,
+        chatbot_id=DEFAULT_CHATBOT_ID,
     )
     await app.state.tasks.drain()
     indexed = list(embedded)

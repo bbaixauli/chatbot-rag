@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.runtime_config import MAX_CHARS_PER_TOKEN, MIN_CHARS_PER_TOKEN, RuntimeConfig
 from app.db.models import (
-    DEFAULT_CHATBOT_ID,
     AccessKind,
     Document,
     Message,
@@ -181,6 +180,7 @@ class PreparedChat:
     """Estado de la petición tras guardar el mensaje del usuario."""
 
     user_id: str
+    chatbot_id: int
     conversation_id: str
     title: str
     user_message_id: int
@@ -234,6 +234,7 @@ class ChatService:
         conversation_id: str | None,
         text: str,
         *,
+        chatbot_id: int,
         session_id: str | None = None,
         access_kind: AccessKind = AccessKind.SHARED,
         requester: Requester | None = None,
@@ -251,10 +252,11 @@ class ChatService:
         async with self._sessionmaker() as session:
             repo = ConversationRepository(session)
             if conversation_id is None:
-                conversation = await repo.create(user_id, title=make_title(text))
+                conversation = await repo.create(user_id, chatbot_id, title=make_title(text))
             else:
                 found = await repo.get_for_user(conversation_id, user_id)
-                if found is None:
+                # Una conversación solo continúa en su chatbot.
+                if found is None or found.chatbot_id != chatbot_id:
                     raise ConversationNotFoundError(conversation_id)
                 conversation = found
             scope = await resolve_scope(session, conversation, document_ids, category_ids)
@@ -263,11 +265,12 @@ class ChatService:
                 conversation.id, self._config.chat.history_max_messages + 1
             )
             system_prompt = await PromptRepository(
-                session, self._settings.default_system_prompt, DEFAULT_CHATBOT_ID
+                session, self._settings.default_system_prompt, chatbot_id
             ).current()
             await session.commit()
             return PreparedChat(
                 user_id=user_id,
+                chatbot_id=chatbot_id,
                 conversation_id=conversation.id,
                 title=conversation.title,
                 user_message_id=user_message.id,
@@ -294,6 +297,7 @@ class ChatService:
             session_id=prepared.session_id,
             user_id=prepared.user_id,
             access_kind=prepared.access_kind.value,
+            chatbot_id=prepared.chatbot_id,
             conversation_id=prepared.conversation_id,
             question=prepared.question,
             client_ip=prepared.requester.ip,
@@ -311,6 +315,8 @@ class ChatService:
             await asyncio.shield(record_question(self._sessionmaker, record))
 
     async def _stream(self, prepared: PreparedChat, record: QuestionRecord) -> AsyncIterator[str]:
+        if self._retriever is not None:
+            self._retriever = self._retriever.for_chatbot(prepared.chatbot_id)
         if self._calibration is not None:
             self._tokens = await self._calibration.estimator(self._config.llm)
         record.prompt_chars_per_token = self._tokens.chars_per_token
@@ -333,7 +339,7 @@ class ChatService:
             # seguimiento). Una categoría sin documentos indexados no limita la búsqueda.
             scope, origin = prepared.scope, ScopeSource.SELECTOR
             if not scope.document_ids:
-                scope = await self._detect_scope(prepared.question, query)
+                scope = await self._detect_scope(prepared.chatbot_id, prepared.question, query)
                 origin = ScopeSource.DETECTED
             scope_ids = scope.document_ids
             if scope_ids:
@@ -693,7 +699,7 @@ class ChatService:
                 extra=extra,
             )
 
-    async def _detect_scope(self, question: str, query: str) -> Scope:
+    async def _detect_scope(self, chatbot_id: int, question: str, query: str) -> Scope:
         """Documentos (#58) y categorías (#94) que nombra la pregunta, si cada detección está
         activada: la búsqueda se limita a la unión de ambos."""
         rag = self._config.rag
@@ -704,9 +710,9 @@ class ChatService:
             return Scope()
         async with self._sessionmaker() as session:
             if rag.detect_document_names:
-                documents = detect_documents(texts, await indexed_documents(session))
+                documents = detect_documents(texts, await indexed_documents(session, chatbot_id))
             if rag.detect_category_names:
-                categories = detect_categories(texts, await named_categories(session))
+                categories = detect_categories(texts, await named_categories(session, chatbot_id))
             return await detected_scope(
                 session, documents, [ScopeCategory(c.id, c.name) for c in categories]
             )

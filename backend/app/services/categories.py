@@ -57,8 +57,8 @@ def clean_aliases(aliases: list[str], name: str) -> list[str]:
     return cleaned
 
 
-async def list_categories(session: AsyncSession) -> list[CategoryInfo]:
-    """Categorías por nombre, con cuántos documentos tiene cada una."""
+async def list_categories(session: AsyncSession, chatbot_id: int) -> list[CategoryInfo]:
+    """Categorías del chatbot por nombre, con cuántos documentos tiene cada una."""
     # Se cuenta aparte: PostgreSQL no puede agrupar por una columna JSON (`aliases`).
     counts = (
         select(Document.category_id, func.count(Document.id).label("documents"))
@@ -67,9 +67,9 @@ async def list_categories(session: AsyncSession) -> list[CategoryInfo]:
         .subquery()
     )
     rows = await session.execute(
-        select(Category.id, Category.name, Category.aliases, counts.c.documents).outerjoin(
-            counts, counts.c.category_id == Category.id
-        )
+        select(Category.id, Category.name, Category.aliases, counts.c.documents)
+        .outerjoin(counts, counts.c.category_id == Category.id)
+        .where(Category.chatbot_id == chatbot_id)
     )
     categories = [
         CategoryInfo(id, name, int(count or 0), list(aliases or []))
@@ -79,10 +79,10 @@ async def list_categories(session: AsyncSession) -> list[CategoryInfo]:
 
 
 async def _check_unique(
-    session: AsyncSession, names: list[str], exclude: int | None = None
+    session: AsyncSession, chatbot_id: int, names: list[str], exclude: int | None = None
 ) -> None:
-    """Ni el nombre ni los alias pueden coincidir con los de otra categoría. Sin distinguir
-    mayúsculas, acentos ni signos (`lower()` de SQLite solo cambia las ASCII, así que se
+    """Ni el nombre ni los alias pueden coincidir con los de otra categoría del chatbot. Sin
+    distinguir mayúsculas, acentos ni signos (`lower()` de SQLite solo cambia las ASCII, así que se
     compara aquí; son pocas categorías)."""
     name = names[0]
 
@@ -91,7 +91,11 @@ async def _check_unique(
         return normalize(text) or text.casefold()
 
     wanted = {key(text): text for text in names}
-    rows = await session.execute(select(Category.id, Category.name, Category.aliases))
+    rows = await session.execute(
+        select(Category.id, Category.name, Category.aliases).where(
+            Category.chatbot_id == chatbot_id
+        )
+    )
     for category_id, existing, aliases in rows.all():
         if category_id == exclude:
             continue
@@ -105,12 +109,12 @@ async def _check_unique(
 
 
 async def create_category(
-    session: AsyncSession, name: str, aliases: list[str] | None = None
+    session: AsyncSession, chatbot_id: int, name: str, aliases: list[str] | None = None
 ) -> Category:
     name = clean_name(name)
     cleaned = clean_aliases(aliases or [], name)
-    await _check_unique(session, [name, *cleaned])
-    category = Category(name=name, aliases=cleaned or None)
+    await _check_unique(session, chatbot_id, [name, *cleaned])
+    category = Category(chatbot_id=chatbot_id, name=name, aliases=cleaned or None)
     session.add(category)
     await session.flush()
     return category
@@ -122,7 +126,7 @@ async def rename_category(
     """Cambia el nombre y, si se indican (`None`: se mantienen), los otros nombres."""
     name = clean_name(name)
     cleaned = clean_aliases(category.aliases or [] if aliases is None else aliases, name)
-    await _check_unique(session, [name, *cleaned], exclude=category.id)
+    await _check_unique(session, category.chatbot_id, [name, *cleaned], exclude=category.id)
     category.name = name
     category.aliases = cleaned or None
     await session.flush()
