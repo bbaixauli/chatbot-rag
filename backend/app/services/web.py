@@ -284,27 +284,28 @@ def _same(a: str, b: str) -> bool:
     return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 
 
-def _without_site_name(title: str, site_names: list[str], h1: str | None) -> str:
-    """`<title>` sin el nombre del sitio («Normativa - Ayuntamiento» → «Normativa»)."""
-    parts = [part for part in _TITLE_SEPARATOR.split(title) if part.strip()]
-    if len(parts) < 2:
-        return title
-    if h1 is not None:
-        for part in parts:
-            if _same(part, h1):
-                return part
-    remaining = [part for part in parts if not any(_same(part, name) for name in site_names)]
-    if site_names and len(remaining) < len(parts):
-        return " - ".join(remaining) if remaining else title
-    return parts[0]
+def _without_site_name(title: str, site_names: list[str]) -> str:
+    """`<title>` sin el nombre del sitio, si la página lo declara y está al principio o al
+    final («Normativa - Ayuntamiento» → «Normativa»).
+
+    Sin declararlo no se puede saber qué parte es: el título puede tener sus propios
+    separadores («Ley 39/2015 - Procedimiento administrativo») y se deja completo (#132).
+    """
+    for name in site_names:
+        for separator in _TITLE_SEPARATOR.finditer(title):
+            before, after = title[: separator.start()], title[separator.end() :]
+            if _same(before, name) and after.strip():
+                return after
+            if _same(after, name) and before.strip():
+                return before
+    return title
 
 
 def page_title(html: str) -> str | None:
     """Título de la página, por este orden:
 
     1. Sus metadatos de título (`og:title`, `twitter:title`, `DC.title`).
-    2. `<title>` sin el nombre del sitio: se quita el de `og:site_name` (o `application-name`);
-       si no lo indica, se toma la parte que coincide con el `<h1>` o, si no, la primera.
+    2. `<title>`, sin el nombre del sitio si lo declara (`og:site_name`, `application-name`).
     3. Su único `<h1>`.
 
     No se usa la heurística de trafilatura, que antepone al `<title>` cualquier `h1`-`h3`
@@ -319,7 +320,7 @@ def page_title(html: str) -> str | None:
     if soup.title is not None:
         site_names = [name for attrs in _SITE_NAME_METAS if (name := _meta(soup, attrs))]
         full = soup.title.get_text()
-        if title := clean_title(_without_site_name(full, site_names, h1)) or clean_title(full):
+        if title := clean_title(_without_site_name(full, site_names)) or clean_title(full):
             return title
     return h1 or html_title(html)
 
