@@ -1,3 +1,4 @@
+import { forChatbot } from './chatbots'
 import { API_BASE, apiGet, apiRequest } from './client'
 
 export interface DayStats {
@@ -42,6 +43,8 @@ export interface LoggedQuestion {
   response_ms: number | null
   first_token_ms: number | null
   sources_cited: number
+  /** Título que tenía el chatbot al preguntar. */
+  chatbot?: string | null
 }
 
 export interface QuestionPage {
@@ -59,19 +62,22 @@ export interface NoInfoPhrases {
 export interface DateRange {
   from: string
   to: string
+  /** Solo las preguntas de este chatbot (sin indicarlo, las de todos). */
+  chatbot?: string
 }
 
-const rangeQuery = ({ from, to }: DateRange) => new URLSearchParams({ from, to }).toString()
+const ranged = (path: string, { from, to, chatbot }: DateRange) =>
+  forChatbot(`${path}?${new URLSearchParams({ from, to }).toString()}`, chatbot)
 
 export const getDashboardSummary = (range: DateRange) =>
-  apiGet<DashboardSummary>(`/admin/dashboard/summary?${rangeQuery(range)}`)
+  apiGet<DashboardSummary>(ranged('/admin/dashboard/summary', range))
 
 export const getLoggedQuestions = (range: DateRange, page: number, size: number) =>
-  apiGet<QuestionPage>(`/admin/dashboard/questions?${rangeQuery(range)}&page=${page}&size=${size}`)
+  apiGet<QuestionPage>(`${ranged('/admin/dashboard/questions', range)}&page=${page}&size=${size}`)
 
 /** Enlace de descarga (la sesión de administración va en la cookie). */
 export const exportUrl = (range: DateRange, format: 'csv' | 'xlsx') =>
-  `${API_BASE}/admin/dashboard/questions.${format}?${rangeQuery(range)}`
+  `${API_BASE}${ranged(`/admin/dashboard/questions.${format}`, range)}`
 
 export const getNoInfoPhrases = () => apiGet<NoInfoPhrases>('/admin/dashboard/no-info-phrases')
 

@@ -328,6 +328,8 @@ class QuestionLog(Base):
     chatbot_id: Mapped[int | None] = mapped_column(
         ForeignKey("chatbots.id", ondelete="SET NULL"), index=True
     )
+    # El que tenía al preguntar.
+    chatbot_title: Mapped[str | None] = mapped_column(String(100))
     question: Mapped[str] = mapped_column(Text)
     answer: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16))

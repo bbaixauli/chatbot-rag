@@ -192,3 +192,13 @@ def test_an_empty_database_has_a_default_chatbot(database: Database) -> None:
         (1, "general", "Chatbot RAG", None)
     ]
     assert database.settings() == {}
+
+
+def test_the_question_log_keeps_the_chatbot_title(database: Database) -> None:
+    database.upgrade(BEFORE)
+    seed(database)
+    database.upgrade("head")
+    assert database.run("SELECT chatbot_title FROM question_log") == [("Asistente municipal",)]
+    database.downgrade(AFTER)
+    database.upgrade("head")
+    assert database.run("SELECT chatbot_title FROM question_log") == [("Asistente municipal",)]

@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import AppSetting, Conversation, QuestionLog, QuestionStatus, utcnow
+from app.db.models import AppSetting, Chatbot, Conversation, QuestionLog, QuestionStatus, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -211,13 +211,19 @@ async def record_question(
             if conversation_id and await session.get(Conversation, conversation_id) is None:
                 conversation_id = None  # borrada mientras se respondía
             phrases = await DashboardSettingsRepository(session).phrases()
+            chatbot = (
+                await session.get(Chatbot, record.chatbot_id)
+                if record.chatbot_id is not None
+                else None
+            )
             session.add(
                 QuestionLog(
                     asked_at=record.asked_at,
                     session_id=record.session_id,
                     user_id=record.user_id,
                     access_kind=record.access_kind,
-                    chatbot_id=record.chatbot_id,
+                    chatbot_id=chatbot.id if chatbot else None,
+                    chatbot_title=chatbot.title if chatbot else None,
                     conversation_id=conversation_id,
                     question=record.question,
                     answer=record.answer,
@@ -342,12 +348,14 @@ def trim_label(trim: dict[str, Any] | None) -> str:
     return "; ".join(parts)
 
 
-def _in_range(rng: DateRange) -> Any:
+def _in_range(rng: DateRange, chatbot_id: int | None) -> Any:
+    """Preguntas del rango, de un chatbot o de todos."""
     begin, finish = rng.utc_bounds
-    return (QuestionLog.asked_at >= begin) & (QuestionLog.asked_at < finish)
+    condition = (QuestionLog.asked_at >= begin) & (QuestionLog.asked_at < finish)
+    return condition if chatbot_id is None else condition & (QuestionLog.chatbot_id == chatbot_id)
 
 
-async def summary(session: AsyncSession, rng: DateRange) -> Summary:
+async def summary(session: AsyncSession, rng: DateRange, chatbot_id: int | None = None) -> Summary:
     rows = (
         await session.execute(
             select(
@@ -361,7 +369,7 @@ async def summary(session: AsyncSession, rng: DateRange) -> Summary:
                 QuestionLog.sources_retrieved,
                 QuestionLog.prompt_trim,
                 QuestionLog.retrieval_failed,
-            ).where(_in_range(rng))
+            ).where(_in_range(rng, chatbot_id))
         )
     ).all()
     # Por día: sesiones y usuarios distintos, número de preguntas y fallos de la búsqueda.
@@ -429,15 +437,15 @@ async def summary(session: AsyncSession, rng: DateRange) -> Summary:
 
 
 async def list_questions(
-    session: AsyncSession, rng: DateRange, page: int, size: int
+    session: AsyncSession, rng: DateRange, page: int, size: int, chatbot_id: int | None = None
 ) -> tuple[int, list[QuestionLog]]:
     """Página de preguntas del rango, de la más reciente a la más antigua."""
     total = await session.scalar(
-        select(func.count()).select_from(QuestionLog).where(_in_range(rng))
+        select(func.count()).select_from(QuestionLog).where(_in_range(rng, chatbot_id))
     )
     rows = await session.scalars(
         select(QuestionLog)
-        .where(_in_range(rng))
+        .where(_in_range(rng, chatbot_id))
         .order_by(QuestionLog.asked_at.desc(), QuestionLog.id.desc())
         .offset((page - 1) * size)
         .limit(size)
@@ -445,10 +453,12 @@ async def list_questions(
     return int(total or 0), list(rows)
 
 
-async def all_questions(session: AsyncSession, rng: DateRange) -> list[QuestionLog]:
+async def all_questions(
+    session: AsyncSession, rng: DateRange, chatbot_id: int | None = None
+) -> list[QuestionLog]:
     rows = await session.scalars(
         select(QuestionLog)
-        .where(_in_range(rng))
+        .where(_in_range(rng, chatbot_id))
         .order_by(QuestionLog.asked_at.desc(), QuestionLog.id.desc())
     )
     return list(rows)
@@ -465,6 +475,7 @@ EXPORT_HEADERS = [
     "Resultado",
     "Fuentes citadas",
     "Fallo de la búsqueda",
+    "Chatbot",
 ]
 STATUS_LABELS = {
     QuestionStatus.OK.value: "Respondida",
@@ -517,6 +528,7 @@ def to_csv(rows: Sequence[QuestionLog], zone: ZoneInfo) -> bytes:
                 result_label(row),
                 row.sources_cited,
                 _yes_no(row.retrieval_failed),
+                safe_cell(row.chatbot_title),
             ]
         )
     return buffer.getvalue().encode("utf-8")
@@ -545,11 +557,12 @@ def to_xlsx(rows: Sequence[QuestionLog], zone: ZoneInfo) -> bytes:
                 result_label(row),
                 row.sources_cited,
                 _yes_no(row.retrieval_failed),
+                safe_cell(row.chatbot_title),
             ]
         )
     for (cell,) in sheet.iter_rows(min_row=2, max_col=1):
         cell.number_format = "dd/mm/yyyy hh:mm:ss"
-    for column, width in zip("ABCDEFGH", (19, 60, 80, 14, 14, 18, 10, 12), strict=True):
+    for column, width in zip("ABCDEFGHI", (19, 60, 80, 14, 14, 18, 10, 12, 24), strict=True):
         sheet.column_dimensions[column].width = width
     for cells in sheet.iter_rows(min_row=2, min_col=2, max_col=3):
         for cell in cells:

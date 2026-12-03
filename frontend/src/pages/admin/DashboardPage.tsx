@@ -31,6 +31,8 @@ import {
   plainText,
   presetRange,
 } from '../../utils/dashboard'
+import { useSelectedChatbot } from './chatbot'
+import { ChatbotSelect } from './ChatbotSelect'
 import { ADMIN_SESSION_KEY } from './session'
 
 const PAGE_SIZES = [10, 25, 50, 100]
@@ -45,14 +47,24 @@ function useRange(): [DateRange, (range: DateRange) => void] {
     DATE_PATTERN.test(from) && DATE_PATTERN.test(to) && from <= to
       ? { from, to }
       : presetRange('last30')
-  return [range, (next) => setParams({ from: next.from, to: next.to }, { replace: true })]
+  return [
+    range,
+    (next) =>
+      setParams(
+        { from: next.from, to: next.to, ...(next.chatbot && { chatbot: next.chatbot }) },
+        { replace: true },
+      ),
+  ]
 }
 
 /** Cuadro de mando: actividad, tiempos de respuesta y preguntas del rango elegido. */
 export function DashboardPage() {
   usePageTitle(t.dashboard.title)
   const queryClient = useQueryClient()
-  const [range, setRange] = useRange()
+  const [days, setDays] = useRange()
+  const [chatbot] = useSelectedChatbot()
+  const range: DateRange = chatbot ? { ...days, chatbot } : days
+  const setRange = (next: DateRange) => setDays({ from: next.from, to: next.to, chatbot })
   const summary = useQuery({
     queryKey: ['admin', 'dashboard', 'summary', range],
     queryFn: () => getDashboardSummary(range),
@@ -70,6 +82,7 @@ export function DashboardPage() {
         <h1 className="text-2xl font-bold">{t.dashboard.title}</h1>
         <p className="text-sm text-texto-secundario">{t.dashboard.description}</p>
       </div>
+      <ChatbotSelect allowAll />
       <RangeFilter range={range} onChange={setRange} />
       {summary.isPending ? (
         <p className="text-texto-secundario">{t.common.loading}</p>
@@ -94,7 +107,7 @@ export function DashboardPage() {
           )}
           <Figures summary={summary.data} />
           <Activity summary={summary.data} />
-          <Questions range={range} />
+          <Questions key={chatbot ?? ''} range={range} />
           <NoInfoSettings />
         </div>
       )}

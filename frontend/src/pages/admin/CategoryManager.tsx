@@ -5,6 +5,8 @@ import { createCategory, deleteCategory, renameCategory, type Category } from '.
 import { t } from '../../i18n/es'
 
 interface Props {
+  /** Chatbot de las categorías (sin indicarlo, el predeterminado). */
+  chatbot?: string
   categories: Category[]
   /** Se llama tras cualquier cambio (las categorías cambian los documentos). */
   onChanged: () => Promise<unknown>
@@ -15,7 +17,7 @@ function errorMessage(error: unknown): string {
 }
 
 /** Alta, renombrado y borrado de las categorías de los documentos (un solo nivel). */
-export function CategoryManager({ categories, onChanged }: Props) {
+export function CategoryManager({ chatbot, categories, onChanged }: Props) {
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<{ id: number; name: string; aliases: string } | null>(null)
@@ -27,7 +29,7 @@ export function CategoryManager({ categories, onChanged }: Props) {
     await onChanged()
   }
   const create = useMutation({
-    mutationFn: createCategory,
+    mutationFn: (text: string) => createCategory(text, chatbot),
     onSuccess: async () => {
       setName('')
       await done()

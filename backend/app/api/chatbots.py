@@ -12,11 +12,10 @@ from pydantic import BaseModel, ConfigDict
 from app.api.deps import DbSession, RuntimeConfigDep
 from app.core.auth import CurrentUserDep, get_admin
 from app.db.models import Chatbot
-from app.services.chatbots import Viewer, can_use, find_chatbot, usable_chatbots
+from app.services.chatbots import MAX_SLUG_LENGTH, Viewer, can_use, find_chatbot, usable_chatbots
 
 router = APIRouter(prefix="/chatbots", tags=["chatbots"])
 
-MAX_SLUG_LENGTH = 50
 ChatbotSlug = Annotated[str | None, Query(max_length=MAX_SLUG_LENGTH)]
 
 

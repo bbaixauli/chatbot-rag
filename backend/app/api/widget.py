@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.api.admin_chatbots import AdminChatbotDep
 from app.api.appearance import LOGO_CSP
 from app.api.chat import LLMDep
 from app.api.chatbots import ChatbotSlug
@@ -347,8 +348,7 @@ class WidgetAdminOut(BaseModel):
     unavailable_reason: str | None
 
 
-async def _admin_out(db: DbSession, config: RuntimeConfigDep) -> WidgetAdminOut:
-    chatbot = await db.get_one(Chatbot, DEFAULT_CHATBOT_ID)
+async def _admin_out(db: DbSession, config: RuntimeConfigDep, chatbot: Chatbot) -> WidgetAdminOut:
     repo = WidgetRepository(db, chatbot.id)
     widget = await repo.get()
     access = await AccessRepository(db, chatbot.id).get()
@@ -366,13 +366,19 @@ async def _admin_out(db: DbSession, config: RuntimeConfigDep) -> WidgetAdminOut:
 
 
 @router.get("", response_model=WidgetAdminOut)
-async def get_widget(_: AdminDep, db: DbSession, config: RuntimeConfigDep) -> WidgetAdminOut:
-    return await _admin_out(db, config)
+async def get_widget(
+    db: DbSession, config: RuntimeConfigDep, chatbot: AdminChatbotDep
+) -> WidgetAdminOut:
+    return await _admin_out(db, config, chatbot)
 
 
 @router.put("", response_model=WidgetAdminOut)
 async def update_widget(
-    body: WidgetIn, admin: AdminDep, db: DbSession, config: RuntimeConfigDep
+    body: WidgetIn,
+    admin: AdminDep,
+    db: DbSession,
+    config: RuntimeConfigDep,
+    chatbot: AdminChatbotDep,
 ) -> WidgetAdminOut:
     try:
         widget = validate(body.model_dump())
@@ -383,19 +389,23 @@ async def update_widget(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Indica al menos un origen permitido para activar el widget",
         )
-    await WidgetRepository(db, DEFAULT_CHATBOT_ID).save(widget, admin.username)
+    await WidgetRepository(db, chatbot.id).save(widget, admin.username)
     await db.commit()
     logger.info(
         "Widget %s",
         "activado" if widget.enabled else "desactivado",
         extra={"user_id": admin.username, "origins": len(widget.allowed_origins)},
     )
-    return await _admin_out(db, config)
+    return await _admin_out(db, config, chatbot)
 
 
 @router.put("/icon", response_model=WidgetAdminOut)
 async def upload_widget_icon(
-    file: UploadFile, admin: AdminDep, db: DbSession, config: RuntimeConfigDep
+    file: UploadFile,
+    admin: AdminDep,
+    db: DbSession,
+    config: RuntimeConfigDep,
+    chatbot: AdminChatbotDep,
 ) -> WidgetAdminOut:
     data = await file.read(LOGO_MAX_BYTES + 1)
     await file.close()
@@ -405,16 +415,16 @@ async def upload_widget_icon(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc).replace("El logo", "El icono")
         ) from exc
-    await WidgetRepository(db, DEFAULT_CHATBOT_ID).save_icon(icon, admin.username)
+    await WidgetRepository(db, chatbot.id).save_icon(icon, admin.username)
     await db.commit()
-    return await _admin_out(db, config)
+    return await _admin_out(db, config, chatbot)
 
 
 @router.delete("/icon", response_model=WidgetAdminOut)
 async def delete_widget_icon(
-    _: AdminDep, db: DbSession, config: RuntimeConfigDep
+    db: DbSession, config: RuntimeConfigDep, chatbot: AdminChatbotDep
 ) -> WidgetAdminOut:
     """Vuelve al icono por defecto (el del propio widget)."""
-    await WidgetRepository(db, DEFAULT_CHATBOT_ID).delete_icon()
+    await WidgetRepository(db, chatbot.id).delete_icon()
     await db.commit()
-    return await _admin_out(db, config)
+    return await _admin_out(db, config, chatbot)

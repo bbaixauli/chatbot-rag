@@ -46,8 +46,8 @@ export class StateStore {
   private readonly key: string
 
   /** Un estado por chatbot (una web podría incluir dos). */
-  constructor(base: string) {
-    this.key = `chatbot-widget:${base}`
+  constructor(base: string, chatbot: string | null = null) {
+    this.key = `chatbot-widget:${base}${chatbot ? `#${chatbot}` : ''}`
   }
 
   load(): WidgetState {

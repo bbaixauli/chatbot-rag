@@ -65,6 +65,8 @@ export interface AuditEntry {
   retrieval_failed?: boolean
   /** Dónde se buscó, si se limitó la búsqueda (#58, #85). */
   searched_in?: SearchedIn | null
+  /** Título que tenía el chatbot al preguntar. */
+  chatbot?: string | null
 }
 
 /** Documentos o categorías a los que se limitó la búsqueda de una pregunta. */
@@ -113,6 +115,7 @@ export interface AlertFilters {
   status?: AlertStatus
   category?: AlertCategory
   severity?: Severity
+  chatbot?: string
 }
 
 export interface LogFilters {
@@ -120,6 +123,7 @@ export interface LogFilters {
   to: string
   user?: string
   ip?: string
+  chatbot?: string
 }
 
 const query = (params: Record<string, string | number | undefined>) =>
@@ -130,6 +134,10 @@ const query = (params: Record<string, string | number | undefined>) =>
   ).toString()
 
 export const getAuditSummary = () => apiGet<AuditSummary>('/admin/audit/summary')
+
+/** Chatbots por los que se puede filtrar (un auditor puede no ser administrador). */
+export const listAuditChatbots = () =>
+  apiGet<{ slug: string; title: string }[]>('/admin/audit/chatbots')
 
 export const listAuditRuns = () => apiGet<AuditRun[]>('/admin/audit/runs')
 

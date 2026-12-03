@@ -1,13 +1,26 @@
 """Chatbots de la aplicación y quién puede usar cada uno (#130)."""
 
 import hashlib
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import DEFAULT_CHATBOT_ID, Chatbot
+from app.db.models import (
+    DEFAULT_CHATBOT_ID,
+    Category,
+    Chatbot,
+    Conversation,
+    Document,
+    SystemPromptVersion,
+    utcnow,
+)
+
+MAX_SLUG_LENGTH = 50
 
 
 class ChatbotNotFoundError(Exception):
@@ -60,12 +73,14 @@ def can_use(chatbot: Chatbot, viewer: Viewer) -> bool:
 
 
 async def usable_chatbots(session: AsyncSession, viewer: Viewer) -> list[Chatbot]:
-    """Los chatbots que puede usar: primero el predeterminado y después por título."""
+    """Los chatbots que puede usar (en el orden de `all_chatbots`)."""
+    return [chatbot for chatbot in await all_chatbots(session) if can_use(chatbot, viewer)]
+
+
+async def all_chatbots(session: AsyncSession) -> list[Chatbot]:
+    """Todos, primero el predeterminado y después por título."""
     chatbots = await session.scalars(select(Chatbot))
-    return sorted(
-        (chatbot for chatbot in chatbots if can_use(chatbot, viewer)),
-        key=lambda c: (c.id != DEFAULT_CHATBOT_ID, c.title.casefold(), c.id),
-    )
+    return sorted(chatbots, key=lambda c: (c.id != DEFAULT_CHATBOT_ID, c.title.casefold(), c.id))
 
 
 async def find_chatbot(session: AsyncSession, slug: str | None) -> Chatbot | None:
@@ -104,3 +119,132 @@ def unique_groups(groups: Iterable[str]) -> list[str]:
 async def anonymous_access_available(session: AsyncSession) -> bool:
     """Con LDAP, si hay algún chatbot que se pueda usar sin cuenta."""
     return bool(await usable_chatbots(session, Viewer("ldap", is_anonymous=True)))
+
+
+# --- Administración ---
+
+MAX_TITLE_LENGTH = 100
+MAX_DESCRIPTION_LENGTH = 1000
+MAX_GROUP_LENGTH = 1000
+_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+class ChatbotError(Exception):
+    """Datos no válidos."""
+
+
+class ChatbotConflictError(Exception):
+    """El identificador ya existe o el chatbot no se puede borrar."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChatbotUsage:
+    documents: int
+    conversations: int
+
+
+def clean_slug(slug: str) -> str:
+    if len(slug) > MAX_SLUG_LENGTH or not _SLUG.fullmatch(slug):
+        raise ChatbotError(
+            "El identificador solo puede tener letras minúsculas sin acentos, números y guiones "
+            f"(como mucho {MAX_SLUG_LENGTH} caracteres)"
+        )
+    return slug
+
+
+def clean_title(title: str) -> str:
+    cleaned = " ".join(title.split())
+    if not cleaned:
+        raise ChatbotError("El título no puede estar vacío")
+    if len(cleaned) > MAX_TITLE_LENGTH:
+        raise ChatbotError(f"El título admite como mucho {MAX_TITLE_LENGTH} caracteres")
+    return cleaned
+
+
+def check_access(group: str | None, anonymous_allowed: bool) -> None:
+    """Un chatbot de un grupo no puede permitir además el acceso anónimo."""
+    if group and anonymous_allowed:
+        raise ChatbotError(
+            "Un chatbot no puede ser de un grupo y permitir el acceso anónimo: quita uno de los dos"
+        )
+
+
+async def create_chatbot(
+    session: AsyncSession,
+    slug: str,
+    title: str,
+    description: str,
+    group: str | None,
+    author: str,
+) -> Chatbot:
+    slug = clean_slug(slug)
+    if await find_chatbot(session, slug) is not None:
+        raise ChatbotConflictError(f"Ya existe un chatbot con el identificador «{slug}»")
+    chatbot = Chatbot(
+        slug=slug,
+        title=clean_title(title),
+        description=description.strip(),
+        ldap_group_dn=(group or "").strip() or None,
+        updated_by=author,
+    )
+    session.add(chatbot)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        # Otra petición lo ha creado entre la comprobación y el alta.
+        await session.rollback()
+        raise ChatbotConflictError(f"Ya existe un chatbot con el identificador «{slug}»") from exc
+    return chatbot
+
+
+async def update_chatbot(
+    session: AsyncSession, chatbot: Chatbot, changes: dict[str, Any], author: str
+) -> None:
+    """Cambia los campos indicados. El identificador no se puede cambiar: lo usan los enlaces y
+    las webs que incluyen el widget."""
+    if "title" in changes:
+        chatbot.title = clean_title(changes["title"] or "")
+    if "description" in changes:
+        chatbot.description = (changes["description"] or "").strip()
+    if changes.get("enabled") is not None:
+        chatbot.enabled = changes["enabled"]
+    if "ldap_group_dn" in changes:
+        chatbot.ldap_group_dn = (changes["ldap_group_dn"] or "").strip() or None
+    check_access(chatbot.ldap_group_dn, chatbot.anonymous_allowed)
+    chatbot.updated_by = author
+    chatbot.updated_at = utcnow()
+    await session.flush()
+
+
+async def chatbot_usage(session: AsyncSession) -> dict[int, ChatbotUsage]:
+    """Documentos y conversaciones de cada chatbot."""
+    counts: dict[int, list[int]] = {}
+    for position, column in enumerate((Document.chatbot_id, Conversation.chatbot_id)):
+        rows = await session.execute(select(column, func.count()).group_by(column))
+        for chatbot_id, count in rows.all():
+            counts.setdefault(chatbot_id, [0, 0])[position] = int(count)
+    return {chatbot_id: ChatbotUsage(*values) for chatbot_id, values in counts.items()}
+
+
+async def delete_chatbot(session: AsyncSession, chatbot: Chatbot) -> None:
+    """Borra un chatbot sin documentos ni conversaciones (con sus categorías y su prompt). El
+    registro de preguntas se conserva."""
+    if chatbot.id == DEFAULT_CHATBOT_ID:
+        raise ChatbotConflictError("El chatbot predeterminado no se puede borrar")
+    usage = (await chatbot_usage(session)).get(chatbot.id)
+    if usage is not None:
+        raise ChatbotConflictError(
+            "Solo se puede borrar un chatbot sin documentos ni conversaciones: borra sus "
+            "documentos o, si tiene conversaciones, desactívalo"
+        )
+    await session.execute(delete(Category).where(Category.chatbot_id == chatbot.id))
+    await session.execute(
+        delete(SystemPromptVersion).where(SystemPromptVersion.chatbot_id == chatbot.id)
+    )
+    await session.delete(chatbot)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        # Se le ha añadido un documento o una conversación mientras tanto.
+        await session.rollback()
+        raise ChatbotConflictError("El chatbot ya no está vacío") from exc

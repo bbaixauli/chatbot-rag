@@ -10,7 +10,7 @@ import {
   listCategories,
   listDocuments,
   MAX_URLS,
-  reindexAll,
+  reindexChatbot,
   reindexDocument,
   reindexOutdated,
   refreshDocument,
@@ -24,6 +24,7 @@ import {
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
 import { formatBytes } from '../../utils/format'
+import { useSelectedChatbot } from './chatbot'
 import { CategoryManager } from './CategoryManager'
 
 const DOCUMENTS_KEY = ['admin', 'documents'] as const
@@ -78,6 +79,7 @@ function CategoryOptions({ categories }: { categories: Category[] }) {
 export function DocumentsPage() {
   usePageTitle(t.documents.title)
   const queryClient = useQueryClient()
+  const [chatbot] = useSelectedChatbot()
   const inputRef = useRef<HTMLInputElement>(null)
   const nextKey = useRef(0)
   const optionsId = useId()
@@ -92,18 +94,21 @@ export function DocumentsPage() {
   const [urlError, setUrlError] = useState<string | null>(null)
 
   const documents = useQuery({
-    queryKey: DOCUMENTS_KEY,
-    queryFn: listDocuments,
+    queryKey: [...DOCUMENTS_KEY, chatbot ?? null],
+    queryFn: () => listDocuments(chatbot),
     // Mientras haya documentos en proceso, se consulta periódicamente su estado.
     refetchInterval: (query) => (isBusy(query.state.data) ? POLL_MS : false),
   })
   const busy = isBusy(documents.data)
   const stats = useQuery({
-    queryKey: STATS_KEY,
-    queryFn: getIndexStats,
+    queryKey: [...STATS_KEY, chatbot ?? null],
+    queryFn: () => getIndexStats(chatbot),
     refetchInterval: busy ? POLL_MS : false,
   })
-  const categories = useQuery({ queryKey: CATEGORIES_KEY, queryFn: listCategories })
+  const categories = useQuery({
+    queryKey: [...CATEGORIES_KEY, chatbot ?? null],
+    queryFn: () => listCategories(chatbot),
+  })
   const categoryList = categories.data ?? []
   const categoryName = new Map(categoryList.map((c) => [c.id, c.name]))
 
@@ -116,8 +121,14 @@ export function DocumentsPage() {
 
   const remove = useMutation({ mutationFn: deleteDocument, onSettled: refresh })
   const reindex = useMutation({ mutationFn: reindexDocument, onSettled: refresh })
-  const reindexEverything = useMutation({ mutationFn: reindexAll, onSettled: refresh })
-  const reindexStale = useMutation({ mutationFn: reindexOutdated, onSettled: refresh })
+  const reindexEverything = useMutation({
+    mutationFn: () => reindexChatbot(chatbot),
+    onSettled: refresh,
+  })
+  const reindexStale = useMutation({
+    mutationFn: () => reindexOutdated(chatbot),
+    onSettled: refresh,
+  })
   const check = useMutation({ mutationFn: refreshDocument, onSettled: refresh })
   const actionFailed =
     remove.isError ||
@@ -131,7 +142,7 @@ export function DocumentsPage() {
   }
 
   async function uploadFiles(files: File[]) {
-    const options = { useFilename, categoryId: toCategoryId(uploadCategory) }
+    const options = { useFilename, categoryId: toCategoryId(uploadCategory), chatbot }
     const entries = files.map((file) => ({ key: nextKey.current++, file }))
     setUploads((list) => [
       ...entries.map(({ key, file }) => ({
@@ -203,6 +214,7 @@ export function DocumentsPage() {
       const results = await addUrls(urls, {
         useFilename,
         categoryId: toCategoryId(uploadCategory),
+        chatbot,
       })
       entries.forEach(({ key }, index) => {
         const result = results[index]
@@ -546,7 +558,7 @@ export function DocumentsPage() {
         )}
       </section>
 
-      <CategoryManager categories={categoryList} onChanged={refresh} />
+      <CategoryManager chatbot={chatbot} categories={categoryList} onChanged={refresh} />
     </div>
   )
 }

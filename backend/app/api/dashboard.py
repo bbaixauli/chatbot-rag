@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
+from app.api.admin_chatbots import AdminChatbotFilterDep
 from app.api.deps import DbSession, SettingsDep
 from app.core.auth import AdminDep
 from app.core.config import Settings
@@ -60,6 +61,8 @@ class QuestionOut(BaseModel):
     response_ms: int | None
     first_token_ms: int | None
     sources_cited: int
+    # Título que tenía el chatbot al preguntar.
+    chatbot: str | None = None
 
 
 class QuestionPage(BaseModel):
@@ -101,15 +104,20 @@ def _question_out(row: QuestionLog, settings: Settings) -> QuestionOut:
         response_ms=row.response_ms,
         first_token_ms=row.first_token_ms,
         sources_cited=row.sources_cited,
+        chatbot=row.chatbot_title,
     )
 
 
 @router.get("/summary", response_model=SummaryOut)
 async def get_summary(
-    _: AdminDep, db: DbSession, settings: SettingsDep, start: FromDate = None, end: ToDate = None
+    chatbot_id: AdminChatbotFilterDep,
+    db: DbSession,
+    settings: SettingsDep,
+    start: FromDate = None,
+    end: ToDate = None,
 ) -> SummaryOut:
     rng = _range(settings, start, end)
-    stats = await dashboard.summary(db, rng)
+    stats = await dashboard.summary(db, rng, chatbot_id)
     return SummaryOut(
         start=rng.start,
         end=rng.end,
@@ -142,7 +150,7 @@ async def get_summary(
 
 @router.get("/questions", response_model=QuestionPage)
 async def get_questions(
-    _: AdminDep,
+    chatbot_id: AdminChatbotFilterDep,
     db: DbSession,
     settings: SettingsDep,
     start: FromDate = None,
@@ -157,7 +165,7 @@ async def get_questions(
             f"Tamaño de página no admitido (usa {', '.join(map(str, PAGE_SIZES))})",
         )
     rng = _range(settings, start, end)
-    total, rows = await dashboard.list_questions(db, rng, page, size)
+    total, rows = await dashboard.list_questions(db, rng, page, size, chatbot_id)
     return QuestionPage(
         total=total, page=page, size=size, items=[_question_out(r, settings) for r in rows]
     )
@@ -178,19 +186,27 @@ def _download(content: bytes, media_type: str, rng: DateRange, extension: str) -
 
 @router.get("/questions.csv", response_class=Response)
 async def export_csv(
-    _: AdminDep, db: DbSession, settings: SettingsDep, start: FromDate = None, end: ToDate = None
+    chatbot_id: AdminChatbotFilterDep,
+    db: DbSession,
+    settings: SettingsDep,
+    start: FromDate = None,
+    end: ToDate = None,
 ) -> Response:
     rng = _range(settings, start, end)
-    rows = await dashboard.all_questions(db, rng)
+    rows = await dashboard.all_questions(db, rng, chatbot_id)
     return _download(dashboard.to_csv(rows, settings.zone), "text/csv; charset=utf-8", rng, "csv")
 
 
 @router.get("/questions.xlsx", response_class=Response)
 async def export_xlsx(
-    _: AdminDep, db: DbSession, settings: SettingsDep, start: FromDate = None, end: ToDate = None
+    chatbot_id: AdminChatbotFilterDep,
+    db: DbSession,
+    settings: SettingsDep,
+    start: FromDate = None,
+    end: ToDate = None,
 ) -> Response:
     rng = _range(settings, start, end)
-    rows = await dashboard.all_questions(db, rng)
+    rows = await dashboard.all_questions(db, rng, chatbot_id)
     return _download(
         dashboard.to_xlsx(rows, settings.zone),
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

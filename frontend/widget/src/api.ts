@@ -80,10 +80,13 @@ export class WidgetClient {
   /** `base`: dirección del chatbot (de donde se cargó el script), sin barra final. */
   readonly base: string
   private readonly now: () => number
+  private readonly query: string
 
-  constructor(base: string, now: () => number = Date.now) {
+  /** `chatbot`: identificador; sin él, el predeterminado. */
+  constructor(base: string, now: () => number = Date.now, chatbot: string | null = null) {
     this.base = base
     this.now = now
+    this.query = chatbot ? `?chatbot=${encodeURIComponent(chatbot)}` : ''
   }
 
   url(path: string): string {
@@ -91,7 +94,7 @@ export class WidgetClient {
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
-    const response = await fetch(this.url(`/api/v1/widget${path}`), {
+    const response = await fetch(this.url(`/api/v1/widget${path}${this.query}`), {
       ...init,
       credentials: 'omit',
     })

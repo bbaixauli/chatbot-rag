@@ -23,6 +23,7 @@ export const t = {
     admin: 'Administración',
     menu: 'Menú',
     backToChat: 'Volver al chat',
+    chatbots: 'Chatbots',
     prompt: 'Prompt de sistema',
     documents: 'Documentos',
     chatStart: 'Mensaje inicial',
@@ -67,6 +68,45 @@ export const t = {
     anonymous: 'Acceder de forma anónima',
     anonymousHint: 'Sin cuenta: tus conversaciones solo estarán disponibles durante esta sesión.',
     anonymousError: 'No se pudo acceder de forma anónima. Inténtalo de nuevo.',
+  },
+  chatbots: {
+    title: 'Chatbots',
+    description:
+      'Cada chatbot tiene su prompt, documentos, categorías, mensaje inicial, acceso, widget e historial. El modelo, la recuperación, los límites y la apariencia son comunes.',
+    loadError: 'No se pudieron cargar los chatbots.',
+    select: 'Chatbot',
+    all: 'Todos',
+    disabledOption: (title: string) => `${title} (desactivado)`,
+    defaultBadge: 'Predeterminado',
+    disabledBadge: 'Desactivado',
+    anonymousBadge: 'Acceso anónimo',
+    slug: 'Identificador',
+    slugHint:
+      'Se usa en las direcciones y en el widget, y no se puede cambiar: minúsculas sin acentos, números y guiones.',
+    titleLabel: 'Título',
+    descriptionLabel: 'Descripción',
+    group: 'Grupo de LDAP (opcional)',
+    groupHint:
+      'DN del grupo cuyos miembros pueden usarlo; vacío, cualquier usuario con cuenta. Los cambios en los miembros se aplican al volver a iniciar sesión. Sin LDAP, un chatbot con grupo solo lo ven los administradores.',
+    enabled: 'Activado',
+    usage: (documents: number, conversations: number) =>
+      `${documents.toLocaleString('es-ES')} ${documents === 1 ? 'documento' : 'documentos'} · ${conversations.toLocaleString('es-ES')} ${conversations === 1 ? 'conversación' : 'conversaciones'}`,
+    sections: (title: string) => `Secciones de ${title}`,
+    edit: 'Editar',
+    editing: (title: string) => `Editar ${title}`,
+    cancel: 'Cancelar',
+    save: 'Guardar',
+    saving: 'Guardando…',
+    saved: 'Chatbot guardado.',
+    createTitle: 'Nuevo chatbot',
+    create: 'Crear chatbot',
+    created: (title: string) => `Chatbot «${title}» creado.`,
+    remove: 'Eliminar',
+    removed: 'Chatbot eliminado.',
+    confirmRemove: (title: string) =>
+      `¿Eliminar el chatbot «${title}»? Se borran también su prompt y sus categorías.`,
+    removeHint: 'Solo se puede eliminar un chatbot sin documentos ni conversaciones.',
+    error: 'No se pudo completar la operación. Inténtalo de nuevo.',
   },
   prompt: {
     title: 'Prompt de sistema',
@@ -117,7 +157,7 @@ export const t = {
     accessLoadError: 'No se pudo cargar la configuración de acceso.',
     privateSessionsLabel: 'Sesiones privadas y temporales',
     privateSessionsHint:
-      'Cada visitante tiene su propia sesión: solo ve sus conversaciones y deja de verlas al terminarla. Mientras esté activado, el historial compartido no se muestra (no se borra). Las conversaciones se conservan en el servidor para auditoría.',
+      'Cada visitante tiene su propia sesión: solo ve sus conversaciones y deja de verlas al terminarla. Mientras esté activado, el historial compartido no se muestra (no se borra). Las conversaciones se conservan en el servidor para auditoría. Se aplica a todos los chatbots.',
     privateSessionsWarning:
       'Al desactivarlo se vuelve al historial compartido y las sesiones privadas abiertas se cierran.',
   },

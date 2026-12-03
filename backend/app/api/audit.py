@@ -15,10 +15,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 
+from app.api.chatbots import ChatbotSlug, chatbot_not_found
 from app.api.deps import DbSession, SettingsDep
 from app.core.auth import AdminUser, AuditorAccessDep
 from app.core.config import Settings
-from app.db.models import AuditAlert, AuditRun, AuditRunStatus, QuestionLog, utcnow
+from app.db.models import AuditAlert, AuditRun, AuditRunStatus, Chatbot, QuestionLog, utcnow
 from app.services import dashboard
 from app.services.audit import (
     AuditAlreadyRunningError,
@@ -28,6 +29,7 @@ from app.services.audit import (
     start_run,
 )
 from app.services.audit_rules import CATEGORIES, SEVERITIES
+from app.services.chatbots import all_chatbots, find_chatbot
 from app.services.dashboard import DashboardError, DateRange
 from app.services.scope import SearchedIn, SearchRecord, searched_in
 
@@ -57,6 +59,21 @@ def audit_access(request: Request, auditor: AuditorAccessDep) -> AdminUser:
 
 
 AuditorDep = Annotated[AdminUser, Depends(audit_access)]
+
+
+async def audit_chatbot(
+    _: AuditorAccessDep, db: DbSession, chatbot: ChatbotSlug = None
+) -> int | None:
+    """Id del chatbot del parámetro `chatbot`; sin él, nulo: todos."""
+    if chatbot is None:
+        return None
+    found = await find_chatbot(db, chatbot)
+    if found is None:
+        raise chatbot_not_found()
+    return found.id
+
+
+AuditChatbotDep = Annotated[int | None, Depends(audit_chatbot)]
 
 
 def _check_size(size: int) -> None:
@@ -139,6 +156,8 @@ class EntryOut(BaseModel):
     retrieval_failed: bool = False
     # Dónde se buscó, si la búsqueda se limitó a unos documentos o categorías (#58, #85).
     searched_in: SearchedInOut | None = None
+    # Título que tenía el chatbot al preguntar.
+    chatbot: str | None = None
 
 
 class AlertOut(BaseModel):
@@ -211,6 +230,7 @@ def _entry(
         prompt_tokens_tokenizer=row.prompt_tokens_tokenizer,
         retrieval_failed=row.retrieval_failed,
         searched_in=SearchedInOut(**asdict(where)) if where else None,
+        chatbot=row.chatbot_title,
     )
 
 
@@ -238,6 +258,19 @@ def _alert(
 
 
 # --- Resumen y ejecuciones ---
+
+
+class AuditChatbotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    slug: str
+    title: str
+
+
+@router.get("/chatbots", response_model=list[AuditChatbotOut])
+async def list_chatbots(_: AuditorAccessDep, db: DbSession) -> list[Chatbot]:
+    """Chatbots por los que se puede filtrar (un auditor puede no ser administrador)."""
+    return await all_chatbots(db)
 
 
 @router.get("/summary", response_model=SummaryOut)
@@ -318,6 +351,7 @@ async def list_alerts(
     alert_status: Annotated[AlertStatus | None, Query(alias="status")] = None,
     category: Annotated[str | None, Query()] = None,
     severity: Annotated[str | None, Query()] = None,
+    chatbot_id: AuditChatbotDep = None,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query()] = 25,
 ) -> AlertPage:
@@ -332,10 +366,16 @@ async def list_alerts(
             AuditAlert.status == alert_status if alert_status else None,
             AuditAlert.category == category if category else None,
             AuditAlert.severity == severity if severity else None,
+            QuestionLog.chatbot_id == chatbot_id if chatbot_id is not None else None,
         )
         if condition is not None
     ]
-    total = await db.scalar(select(func.count()).select_from(AuditAlert).where(*conditions))
+    total = await db.scalar(
+        select(func.count())
+        .select_from(AuditAlert)
+        .join(QuestionLog, QuestionLog.id == AuditAlert.question_log_id)
+        .where(*conditions)
+    )
     rows = (
         await db.execute(
             select(AuditAlert, QuestionLog)
@@ -384,7 +424,9 @@ FromDate = Annotated[date | None, Query(alias="from")]
 ToDate = Annotated[date | None, Query(alias="to")]
 
 
-def _log_conditions(rng: DateRange, user: str | None, ip: str | None) -> list[Any]:
+def _log_conditions(
+    rng: DateRange, user: str | None, ip: str | None, chatbot_id: int | None
+) -> list[Any]:
     begin, finish = rng.utc_bounds
     conditions: list[Any] = [QuestionLog.asked_at >= begin, QuestionLog.asked_at < finish]
     if user:
@@ -394,6 +436,8 @@ def _log_conditions(rng: DateRange, user: str | None, ip: str | None) -> list[An
         )
     if ip:
         conditions.append(QuestionLog.client_ip.like(f"{ip.strip()}%"))
+    if chatbot_id is not None:
+        conditions.append(QuestionLog.chatbot_id == chatbot_id)
     return conditions
 
 
@@ -406,12 +450,13 @@ async def list_log(
     end: ToDate = None,
     user: Annotated[str | None, Query(max_length=255)] = None,
     ip: Annotated[str | None, Query(max_length=45)] = None,
+    chatbot_id: AuditChatbotDep = None,
     page: Annotated[int, Query(ge=1)] = 1,
     size: Annotated[int, Query()] = 25,
 ) -> EntryPage:
     """Registro completo con usuario e IP (filtrable por fechas, usuario e IP)."""
     _check_size(size)
-    conditions = _log_conditions(_range(settings, start, end), user, ip)
+    conditions = _log_conditions(_range(settings, start, end), user, ip, chatbot_id)
     total = await db.scalar(select(func.count()).select_from(QuestionLog).where(*conditions))
     rows = await db.scalars(
         select(QuestionLog)
@@ -451,6 +496,7 @@ LOG_HEADERS = [
     "Tokens del prompt (tokenizador)",
     "Recortes del prompt",
     "Búsqueda limitada a",
+    "Chatbot",
 ]
 
 
@@ -483,6 +529,7 @@ def _log_row(
         row.prompt_tokens_tokenizer if row.prompt_tokens_tokenizer is not None else "",
         dashboard.trim_label(row.prompt_trim),
         safe(searched[row.id].label) if row.id in searched else "",
+        safe(row.chatbot_title),
     ]
 
 
@@ -493,11 +540,12 @@ async def _log_rows(
     end: date | None,
     user: str | None,
     ip: str | None,
+    chatbot_id: int | None,
 ) -> tuple[DateRange, list[QuestionLog]]:
     rng = _range(settings, start, end)
     rows = await db.scalars(
         select(QuestionLog)
-        .where(*_log_conditions(rng, user, ip))
+        .where(*_log_conditions(rng, user, ip, chatbot_id))
         .order_by(QuestionLog.asked_at.desc(), QuestionLog.id.desc())
     )
     return rng, list(rows)
@@ -525,8 +573,9 @@ async def export_log_csv(
     end: ToDate = None,
     user: Annotated[str | None, Query(max_length=255)] = None,
     ip: Annotated[str | None, Query(max_length=45)] = None,
+    chatbot_id: AuditChatbotDep = None,
 ) -> Response:
-    rng, rows = await _log_rows(db, settings, start, end, user, ip)
+    rng, rows = await _log_rows(db, settings, start, end, user, ip, chatbot_id)
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(LOG_HEADERS)
@@ -544,11 +593,12 @@ async def export_log_xlsx(
     end: ToDate = None,
     user: Annotated[str | None, Query(max_length=255)] = None,
     ip: Annotated[str | None, Query(max_length=45)] = None,
+    chatbot_id: AuditChatbotDep = None,
 ) -> Response:
     from openpyxl import Workbook
     from openpyxl.styles import Font
 
-    rng, rows = await _log_rows(db, settings, start, end, user, ip)
+    rng, rows = await _log_rows(db, settings, start, end, user, ip, chatbot_id)
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Auditoría"

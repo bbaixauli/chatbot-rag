@@ -1,3 +1,4 @@
+import { forChatbot } from './chatbots'
 import { API_BASE, apiGet, apiRequest, type DocumentKind } from './client'
 
 export type DocumentStatus = 'pending' | 'processing' | 'ready' | 'error'
@@ -49,6 +50,8 @@ export interface UploadOptions {
   /** Título: el nombre del fichero en lugar del de sus metadatos. */
   useFilename?: boolean
   categoryId?: number | null
+  /** Chatbot al que se añaden (sin indicarlo, el predeterminado). */
+  chatbot?: string
 }
 
 export interface UploadResult {
@@ -85,20 +88,25 @@ export const ACCEPTED_EXTENSIONS = [
   '.zip',
 ]
 
-export const listDocuments = () => apiGet<DocumentItem[]>('/admin/documents')
+export const listDocuments = (chatbot?: string) =>
+  apiGet<DocumentItem[]>(forChatbot('/admin/documents', chatbot))
 
-export const getIndexStats = () => apiGet<IndexStats>('/admin/documents/stats')
+export const getIndexStats = (chatbot?: string) =>
+  apiGet<IndexStats>(forChatbot('/admin/documents/stats', chatbot))
 
 /** Sube un fichero: un resultado, o uno por fichero si es un ZIP. */
 export async function uploadDocument(
   file: File,
-  { useFilename = false, categoryId = null }: UploadOptions = {},
+  { useFilename = false, categoryId = null, chatbot }: UploadOptions = {},
 ): Promise<UploadResult[]> {
   const body = new FormData()
   body.append('files', file, file.name)
   if (useFilename) body.append('use_filename', 'true')
   if (categoryId !== null) body.append('category_id', String(categoryId))
-  return apiRequest<UploadResult[]>('/admin/documents', { method: 'POST', body })
+  return apiRequest<UploadResult[]>(forChatbot('/admin/documents', chatbot), {
+    method: 'POST',
+    body,
+  })
 }
 
 /** Como mucho, direcciones que se pueden añadir de una vez (igual que el servidor). */
@@ -107,9 +115,9 @@ export const MAX_URLS = 50
 /** Descarga y da de alta varias direcciones web: un resultado por dirección, en orden. */
 export const addUrls = (
   urls: string[],
-  { useFilename = false, categoryId = null }: UploadOptions = {},
+  { useFilename = false, categoryId = null, chatbot }: UploadOptions = {},
 ) =>
-  apiRequest<UploadResult[]>('/admin/documents/urls', {
+  apiRequest<UploadResult[]>(forChatbot('/admin/documents/urls', chatbot), {
     method: 'POST',
     body: JSON.stringify({ urls, use_filename: useFilename, category_id: categoryId }),
   })
@@ -134,16 +142,31 @@ export const reindexDocument = (id: string) =>
 export const refreshDocument = (id: string) =>
   apiRequest<DocumentItem>(`/admin/documents/${id}/refresh`, { method: 'POST' })
 
+/** Reindexa todos los documentos de un chatbot. */
+export const reindexChatbot = (chatbot?: string) =>
+  apiRequest<{ scheduled: number }>(forChatbot('/admin/documents/reindex', chatbot), {
+    method: 'POST',
+  })
+
+/** Reindexa los documentos de todos los chatbots (p. ej. al cambiar de modelo). */
 export const reindexAll = () =>
-  apiRequest<{ scheduled: number }>('/admin/documents/reindex', { method: 'POST' })
+  apiRequest<{ scheduled: number }>('/admin/documents/reindex?all_chatbots=true', {
+    method: 'POST',
+  })
 
-export const reindexOutdated = () =>
-  apiRequest<{ scheduled: number }>('/admin/documents/reindex-outdated', { method: 'POST' })
+export const reindexOutdated = (chatbot?: string) =>
+  apiRequest<{ scheduled: number }>(forChatbot('/admin/documents/reindex-outdated', chatbot), {
+    method: 'POST',
+  })
 
-export const listCategories = () => apiGet<Category[]>('/admin/categories')
+export const listCategories = (chatbot?: string) =>
+  apiGet<Category[]>(forChatbot('/admin/categories', chatbot))
 
-export const createCategory = (name: string) =>
-  apiRequest<Category>('/admin/categories', { method: 'POST', body: JSON.stringify({ name }) })
+export const createCategory = (name: string, chatbot?: string) =>
+  apiRequest<Category>(forChatbot('/admin/categories', chatbot), {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  })
 
 export const renameCategory = (id: number, name: string, aliases?: string[]) =>
   apiRequest<Category>(`/admin/categories/${id}`, {

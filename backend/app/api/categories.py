@@ -5,9 +5,10 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.api.admin_chatbots import AdminChatbotDep
 from app.api.deps import DbSession
 from app.core.auth import AdminDep
-from app.db.models import DEFAULT_CHATBOT_ID, Category
+from app.db.models import Category
 from app.services.categories import (
     MAX_ALIASES,
     MAX_CATEGORY_LENGTH,
@@ -51,17 +52,17 @@ def _conflict(exc: CategoryError) -> HTTPException:
 
 
 @router.get("", response_model=list[CategoryOut])
-async def get_categories(_: AdminDep, db: DbSession) -> list[CategoryOut]:
+async def get_categories(db: DbSession, chatbot: AdminChatbotDep) -> list[CategoryOut]:
     return [
         CategoryOut(id=c.id, name=c.name, documents=c.documents, aliases=c.aliases)
-        for c in await list_categories(db, DEFAULT_CHATBOT_ID)
+        for c in await list_categories(db, chatbot.id)
     ]
 
 
 @router.post("", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
-async def add_category(body: CategoryIn, _: AdminDep, db: DbSession) -> CategoryOut:
+async def add_category(body: CategoryIn, db: DbSession, chatbot: AdminChatbotDep) -> CategoryOut:
     try:
-        category = await create_category(db, DEFAULT_CHATBOT_ID, body.name, body.aliases)
+        category = await create_category(db, chatbot.id, body.name, body.aliases)
     except CategoryError as exc:
         raise _conflict(exc) from exc
     await db.commit()

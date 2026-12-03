@@ -6,11 +6,13 @@ import {
   saveAccessConfig,
   saveChatConfig,
 } from '../../api/admin'
+import { CHATBOTS_KEY } from '../../api/chatbots'
 import { ApiError, type ChatConfig } from '../../api/client'
 import { APP_CONFIG_KEY, configNumber, getAppConfig } from '../../api/config'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
 import { AUTH_SESSION_KEY } from '../../auth/session'
+import { useSelectedChatbot } from './chatbot'
 import { ADMIN_SESSION_KEY } from './session'
 
 const CONFIG_KEY = ['admin', 'chat-config'] as const
@@ -27,7 +29,9 @@ const QUESTION_MAX_LENGTH = 300
 export function ChatStartPage() {
   usePageTitle(t.chatStart.title)
   const queryClient = useQueryClient()
-  const config = useQuery({ queryKey: CONFIG_KEY, queryFn: getAdminChatConfig })
+  const [chatbot] = useSelectedChatbot()
+  const configKey = [...CONFIG_KEY, chatbot ?? null]
+  const config = useQuery({ queryKey: configKey, queryFn: () => getAdminChatConfig(chatbot) })
 
   // Si la sesión ha caducado, se vuelve a comprobar y el guard redirige al login.
   const unauthorized = config.error instanceof ApiError && config.error.status === 401
@@ -50,8 +54,9 @@ export function ChatStartPage() {
       ) : (
         <ChatStartForm
           initial={config.data}
+          chatbot={chatbot}
           onSaved={(data) => {
-            queryClient.setQueryData(CONFIG_KEY, data)
+            queryClient.setQueryData(configKey, data)
             // El chat vuelve a leer la configuración pública.
             void queryClient.invalidateQueries({ queryKey: ['chat-config'] })
           }}
@@ -68,11 +73,17 @@ export function ChatStartPage() {
  */
 function AccessSection() {
   const queryClient = useQueryClient()
-  const access = useQuery({ queryKey: ACCESS_KEY, queryFn: getAccessConfig })
+  const [chatbot] = useSelectedChatbot()
+  const accessKey = [...ACCESS_KEY, chatbot ?? null]
+  const access = useQuery({ queryKey: accessKey, queryFn: () => getAccessConfig(chatbot) })
   const save = useMutation({
-    mutationFn: saveAccessConfig,
+    mutationFn: (change: Parameters<typeof saveAccessConfig>[0]) =>
+      saveAccessConfig(change, chatbot),
     onSuccess: (data) => {
-      queryClient.setQueryData(ACCESS_KEY, data)
+      queryClient.setQueryData(accessKey, data)
+      // Las sesiones privadas son de toda la aplicación.
+      void queryClient.invalidateQueries({ queryKey: ACCESS_KEY })
+      void queryClient.invalidateQueries({ queryKey: CHATBOTS_KEY })
       // El chat (o el login) vuelve a consultar cómo se accede.
       void queryClient.invalidateQueries({ queryKey: AUTH_SESSION_KEY })
       // El widget depende del acceso anónimo (#31).
@@ -127,7 +138,9 @@ function AccessSection() {
           )}
           {save.isError && (
             <p role="alert" className="text-sm text-error">
-              {t.chatStart.accessSaveError}
+              {save.error instanceof ApiError && save.error.status === 422 && save.error.detail
+                ? save.error.detail
+                : t.chatStart.accessSaveError}
             </p>
           )}
         </>
@@ -139,7 +152,11 @@ function AccessSection() {
 const padQuestions = (questions: string[]) =>
   Array.from({ length: MAX_QUESTIONS }, (_, i) => questions[i] ?? '')
 
-function ChatStartForm(props: { initial: ChatConfig; onSaved: (data: ChatConfig) => void }) {
+function ChatStartForm(props: {
+  initial: ChatConfig
+  chatbot?: string
+  onSaved: (data: ChatConfig) => void
+}) {
   const [welcome, setWelcome] = useState(props.initial.welcome_message ?? '')
   const [questions, setQuestions] = useState(() => padQuestions(props.initial.suggested_questions))
   const [saved, setSaved] = useState(false)
@@ -153,7 +170,7 @@ function ChatStartForm(props: { initial: ChatConfig; onSaved: (data: ChatConfig)
   )
 
   const save = useMutation({
-    mutationFn: saveChatConfig,
+    mutationFn: (data: ChatConfig) => saveChatConfig(data, props.chatbot),
     onSuccess: (data) => {
       props.onSaved(data)
       setWelcome(data.welcome_message ?? '')

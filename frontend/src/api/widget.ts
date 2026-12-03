@@ -1,3 +1,4 @@
+import { forChatbot } from './chatbots'
 import { apiGet, apiRequest, apiUpload } from './client'
 
 /** Widget para otras webs (#31): configuración en la administración. */
@@ -19,15 +20,20 @@ export interface AdminWidget extends WidgetSettings {
 export const WIDGET_SCRIPT_PATH = '/widget/chatbot.js'
 
 /** Código que se pega en la web anfitriona. */
-export const widgetSnippet = (origin: string) =>
-  `<script src="${origin}${WIDGET_SCRIPT_PATH}" async></script>`
+export const widgetSnippet = (origin: string, chatbot?: string) =>
+  `<script src="${origin}${WIDGET_SCRIPT_PATH}"${chatbot ? ` data-chatbot="${chatbot}"` : ''} async></script>`
 
-export const getWidget = () => apiGet<AdminWidget>('/admin/widget')
+export const getWidget = (chatbot?: string) =>
+  apiGet<AdminWidget>(forChatbot('/admin/widget', chatbot))
 
-export const saveWidget = (settings: WidgetSettings) =>
-  apiRequest<AdminWidget>('/admin/widget', { method: 'PUT', body: JSON.stringify(settings) })
+export const saveWidget = (settings: WidgetSettings, chatbot?: string) =>
+  apiRequest<AdminWidget>(forChatbot('/admin/widget', chatbot), {
+    method: 'PUT',
+    body: JSON.stringify(settings),
+  })
 
-export const uploadWidgetIcon = (file: File) => apiUpload<AdminWidget>('/admin/widget/icon', file)
+export const uploadWidgetIcon = (file: File, chatbot?: string) =>
+  apiUpload<AdminWidget>(forChatbot('/admin/widget/icon', chatbot), file)
 
-export const deleteWidgetIcon = () =>
-  apiRequest<AdminWidget>('/admin/widget/icon', { method: 'DELETE' })
+export const deleteWidgetIcon = (chatbot?: string) =>
+  apiRequest<AdminWidget>(forChatbot('/admin/widget/icon', chatbot), { method: 'DELETE' })

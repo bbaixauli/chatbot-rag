@@ -10,6 +10,7 @@ import {
 import { ApiError } from '../../api/client'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
+import { useSelectedChatbot } from './chatbot'
 import { ADMIN_SESSION_KEY } from './session'
 
 const PROMPT_KEY = ['admin', 'prompt'] as const
@@ -21,8 +22,13 @@ const formatDate = (iso: string) =>
 export function PromptPage() {
   usePageTitle(t.prompt.title)
   const queryClient = useQueryClient()
-  const prompt = useQuery({ queryKey: PROMPT_KEY, queryFn: getPrompt })
-  const versions = useQuery({ queryKey: VERSIONS_KEY, queryFn: listPromptVersions })
+  const [chatbot] = useSelectedChatbot()
+  const promptKey = [...PROMPT_KEY, chatbot ?? null]
+  const prompt = useQuery({ queryKey: promptKey, queryFn: () => getPrompt(chatbot) })
+  const versions = useQuery({
+    queryKey: [...VERSIONS_KEY, chatbot ?? null],
+    queryFn: () => listPromptVersions(chatbot),
+  })
   const [notice, setNotice] = useState<string | null>(null)
 
   // Si la sesión ha caducado, se vuelve a comprobar y el guard redirige al login.
@@ -34,13 +40,13 @@ export function PromptPage() {
   }, [unauthorized, queryClient])
 
   function onUpdated(data: SystemPrompt, message: string) {
-    queryClient.setQueryData(PROMPT_KEY, data)
+    queryClient.setQueryData(promptKey, data)
     void queryClient.invalidateQueries({ queryKey: VERSIONS_KEY })
     setNotice(message)
   }
 
   const restore = useMutation({
-    mutationFn: restorePromptVersion,
+    mutationFn: (id: number) => restorePromptVersion(id, chatbot),
     onSuccess: (data) => onUpdated(data, t.prompt.restored),
   })
 
@@ -61,6 +67,7 @@ export function PromptPage() {
           <PromptEditor
             key={prompt.data.version_id ?? 'default'}
             prompt={prompt.data}
+            chatbot={chatbot}
             onSaved={(data) => onUpdated(data, t.prompt.saved)}
             onChange={() => setNotice(null)}
           />
@@ -128,11 +135,15 @@ export function PromptPage() {
 
 function PromptEditor(props: {
   prompt: SystemPrompt
+  chatbot?: string
   onSaved: (data: SystemPrompt) => void
   onChange: () => void
 }) {
   const [content, setContent] = useState(props.prompt.content)
-  const save = useMutation({ mutationFn: savePrompt, onSuccess: props.onSaved })
+  const save = useMutation({
+    mutationFn: (text: string) => savePrompt(text, props.chatbot),
+    onSuccess: props.onSaved,
+  })
   const dirty = content.trim() !== props.prompt.content
   const canSave = dirty && content.trim().length > 0 && !save.isPending
 

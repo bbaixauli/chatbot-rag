@@ -3,6 +3,9 @@
  *
  *   <script src="https://chatbot.organizacion.es/widget/chatbot.js" async></script>
  *
+ * Con varios chatbots (#130), `data-chatbot="identificador"` indica cuál; sin él, el
+ * predeterminado.
+ *
  * La dirección del chatbot se toma del propio script. Si el widget no está disponible para
  * esta web (desactivado, sin acceso anónimo u origen no permitido), no se muestra nada.
  */
@@ -30,13 +33,16 @@ export function chatbotBase(scriptSrc: string): string | null {
 }
 
 /** Carga la configuración y muestra el widget. Devuelve `null` si no está disponible. */
-export async function start(base: string): Promise<ChatWidget | null> {
+export async function start(
+  base: string,
+  chatbot: string | null = null,
+): Promise<ChatWidget | null> {
   if (window.__chatbotWidget) return null // ya incluido en la página
   window.__chatbotWidget = 'cargando'
-  const client = new WidgetClient(base)
+  const client = new WidgetClient(base, Date.now, chatbot)
   let widget: ChatWidget
   try {
-    widget = new ChatWidget(client, await client.config(), new StateStore(base))
+    widget = new ChatWidget(client, await client.config(), new StateStore(base, chatbot))
   } catch (error) {
     delete window.__chatbotWidget
     console.info('Chatbot: el widget no está disponible en esta web.', error)
@@ -56,22 +62,23 @@ export function stop(): void {
   delete window.__chatbotWidget
 }
 
-function scriptSrc(): string | null {
+function script(): HTMLScriptElement | null {
   const current = document.currentScript
-  if (current instanceof HTMLScriptElement && current.src) return current.src
+  if (current instanceof HTMLScriptElement && current.src) return current
   const found = [...document.querySelectorAll<HTMLScriptElement>('script[src]')].find((s) =>
     SCRIPT_PATH.test(new URL(s.src, location.href).pathname),
   )
-  return found?.src ?? null
+  return found ?? null
 }
 
 // `document.currentScript` solo existe mientras se ejecuta el script: se lee ahora.
-const src = scriptSrc()
-const base = src && chatbotBase(src)
+const element = script()
+const base = element && chatbotBase(element.src)
+const chatbot = element?.dataset.chatbot?.trim() || null
 if (base) {
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => void start(base), { once: true })
+    document.addEventListener('DOMContentLoaded', () => void start(base, chatbot), { once: true })
   } else {
-    void start(base)
+    void start(base, chatbot)
   }
 }

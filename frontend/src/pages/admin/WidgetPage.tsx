@@ -3,6 +3,7 @@ import { MessageSquare } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { getAccessConfig } from '../../api/admin'
+import { forChatbot } from '../../api/chatbots'
 import { ApiError } from '../../api/client'
 import {
   type AdminWidget,
@@ -15,6 +16,7 @@ import {
 } from '../../api/widget'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
+import { useSelectedChatbot } from './chatbot'
 import { ADMIN_SESSION_KEY } from './session'
 
 const WIDGET_KEY = ['admin', 'widget'] as const
@@ -29,8 +31,10 @@ const detailOr = (error: unknown, fallback: string) =>
 export function WidgetPage() {
   usePageTitle(t.widget.title)
   const queryClient = useQueryClient()
-  const widget = useQuery({ queryKey: WIDGET_KEY, queryFn: getWidget })
-  const update = (data: AdminWidget) => queryClient.setQueryData(WIDGET_KEY, data)
+  const [chatbot] = useSelectedChatbot()
+  const widgetKey = [...WIDGET_KEY, chatbot ?? null]
+  const widget = useQuery({ queryKey: widgetKey, queryFn: () => getWidget(chatbot) })
+  const update = (data: AdminWidget) => queryClient.setQueryData(widgetKey, data)
 
   // Si la sesión ha caducado, se vuelve a comprobar y el guard redirige al login.
   const unauthorized = widget.error instanceof ApiError && widget.error.status === 401
@@ -52,11 +56,11 @@ export function WidgetPage() {
         </p>
       ) : (
         <>
-          <Status widget={widget.data} />
-          <SettingsForm initial={widget.data} onSaved={update} />
-          <IconSection current={widget.data} onChanged={update} />
-          <SnippetSection />
-          <PreviewSection available={widget.data.available} />
+          <Status widget={widget.data} chatbot={chatbot} />
+          <SettingsForm initial={widget.data} chatbot={chatbot} onSaved={update} />
+          <IconSection current={widget.data} chatbot={chatbot} onChanged={update} />
+          <SnippetSection chatbot={chatbot} />
+          <PreviewSection chatbot={chatbot} available={widget.data.available} />
         </>
       )}
     </div>
@@ -73,8 +77,11 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** Si el widget funciona y, si no, por qué (con enlace al acceso anónimo si falta). */
-function Status({ widget }: { widget: AdminWidget }) {
-  const access = useQuery({ queryKey: ACCESS_KEY, queryFn: getAccessConfig })
+function Status({ widget, chatbot }: { widget: AdminWidget; chatbot?: string }) {
+  const access = useQuery({
+    queryKey: [...ACCESS_KEY, chatbot ?? null],
+    queryFn: () => getAccessConfig(chatbot),
+  })
   const accessOk =
     access.data &&
     (access.data.mode === 'ldap' ? access.data.anonymous_allowed : access.data.private_sessions)
@@ -94,7 +101,7 @@ function Status({ widget }: { widget: AdminWidget }) {
           {access.data.mode === 'ldap'
             ? t.widget.accessRequiredLdap
             : t.widget.accessRequiredPrivate}{' '}
-          <Link to="/admin/chat">{t.widget.accessLink}</Link>
+          <Link to={forChatbot('/admin/chat', chatbot)}>{t.widget.accessLink}</Link>
         </p>
       )}
     </div>
@@ -109,10 +116,14 @@ const toForm = (w: WidgetSettings) => ({
   position: w.position,
 })
 
-function SettingsForm(props: { initial: AdminWidget; onSaved: (data: AdminWidget) => void }) {
+function SettingsForm(props: {
+  initial: AdminWidget
+  chatbot?: string
+  onSaved: (data: AdminWidget) => void
+}) {
   const [form, setForm] = useState(() => toForm(props.initial))
   const save = useMutation({
-    mutationFn: saveWidget,
+    mutationFn: (settings: WidgetSettings) => saveWidget(settings, props.chatbot),
     onSuccess: (data) => {
       props.onSaved(data)
       // Los orígenes vuelven normalizados (sin barra final, sin repetir…).
@@ -243,9 +254,19 @@ function SettingsForm(props: { initial: AdminWidget; onSaved: (data: AdminWidget
   )
 }
 
-function IconSection(props: { current: AdminWidget; onChanged: (d: AdminWidget) => void }) {
-  const upload = useMutation({ mutationFn: uploadWidgetIcon, onSuccess: props.onChanged })
-  const remove = useMutation({ mutationFn: deleteWidgetIcon, onSuccess: props.onChanged })
+function IconSection(props: {
+  current: AdminWidget
+  chatbot?: string
+  onChanged: (d: AdminWidget) => void
+}) {
+  const upload = useMutation({
+    mutationFn: (file: File) => uploadWidgetIcon(file, props.chatbot),
+    onSuccess: props.onChanged,
+  })
+  const remove = useMutation({
+    mutationFn: () => deleteWidgetIcon(props.chatbot),
+    onSuccess: props.onChanged,
+  })
   const icon = props.current.icon_url
   return (
     <Section title={t.widget.iconTitle}>
@@ -300,8 +321,8 @@ function IconSection(props: { current: AdminWidget; onChanged: (d: AdminWidget) 
   )
 }
 
-function SnippetSection() {
-  const snippet = widgetSnippet(window.location.origin)
+function SnippetSection({ chatbot }: { chatbot?: string }) {
+  const snippet = widgetSnippet(window.location.origin, chatbot)
   const [copied, setCopied] = useState<boolean | null>(null)
   return (
     <Section title={t.widget.snippetTitle}>
@@ -334,7 +355,7 @@ function SnippetSection() {
 }
 
 /** Monta el propio widget en esta página (el chatbot se admite como origen, #31). */
-function PreviewSection({ available }: { available: boolean }) {
+function PreviewSection({ available, chatbot }: { available: boolean; chatbot?: string }) {
   const [shown, setShown] = useState(false)
   const [error, setError] = useState(false)
 
@@ -343,7 +364,7 @@ function PreviewSection({ available }: { available: boolean }) {
     let cancelled = false
     const loading = import('../../../widget/src/main')
     void loading.then(async ({ start }) => {
-      const widget = await start(window.location.origin)
+      const widget = await start(window.location.origin, chatbot)
       if (!widget && !cancelled) {
         setError(true)
         setShown(false)
@@ -353,7 +374,7 @@ function PreviewSection({ available }: { available: boolean }) {
       cancelled = true
       void loading.then(({ stop }) => stop())
     }
-  }, [shown])
+  }, [shown, chatbot])
 
   return (
     <Section title={t.widget.previewTitle}>

@@ -1,3 +1,4 @@
+import { forChatbot } from './chatbots'
 import { apiGet, apiRequest, type ChatConfig } from './client'
 
 export interface AdminSession {
@@ -33,15 +34,22 @@ export const login = (username: string, password: string) =>
 
 export const logout = () => apiRequest<void>('/admin/session', { method: 'DELETE' })
 
-export const getPrompt = () => apiGet<SystemPrompt>('/admin/prompt')
+export const getPrompt = (chatbot?: string) =>
+  apiGet<SystemPrompt>(forChatbot('/admin/prompt', chatbot))
 
-export const savePrompt = (content: string) =>
-  apiRequest<SystemPrompt>('/admin/prompt', { method: 'PUT', body: JSON.stringify({ content }) })
+export const savePrompt = (content: string, chatbot?: string) =>
+  apiRequest<SystemPrompt>(forChatbot('/admin/prompt', chatbot), {
+    method: 'PUT',
+    body: JSON.stringify({ content }),
+  })
 
-export const listPromptVersions = () => apiGet<PromptVersion[]>('/admin/prompt/versions')
+export const listPromptVersions = (chatbot?: string) =>
+  apiGet<PromptVersion[]>(forChatbot('/admin/prompt/versions', chatbot))
 
-export const restorePromptVersion = (id: number) =>
-  apiRequest<SystemPrompt>(`/admin/prompt/versions/${id}/restore`, { method: 'POST' })
+export const restorePromptVersion = (id: number, chatbot?: string) =>
+  apiRequest<SystemPrompt>(forChatbot(`/admin/prompt/versions/${id}/restore`, chatbot), {
+    method: 'POST',
+  })
 
 /** Ajustes de acceso: con LDAP se ofrece `anonymous_allowed`; sin LDAP, `private_sessions`. */
 export interface AccessConfig {
@@ -50,13 +58,23 @@ export interface AccessConfig {
   private_sessions: boolean
 }
 
-export const getAccessConfig = () => apiGet<AccessConfig>('/admin/access')
+export const getAccessConfig = (chatbot?: string) =>
+  apiGet<AccessConfig>(forChatbot('/admin/access', chatbot))
 
 export const saveAccessConfig = (
   change: { anonymous_allowed: boolean } | { private_sessions: boolean },
-) => apiRequest<AccessConfig>('/admin/access', { method: 'PUT', body: JSON.stringify(change) })
+  chatbot?: string,
+) =>
+  apiRequest<AccessConfig>(forChatbot('/admin/access', chatbot), {
+    method: 'PUT',
+    body: JSON.stringify(change),
+  })
 
-export const getAdminChatConfig = () => apiGet<ChatConfig>('/admin/chat-config')
+export const getAdminChatConfig = (chatbot?: string) =>
+  apiGet<ChatConfig>(forChatbot('/admin/chat-config', chatbot))
 
-export const saveChatConfig = (config: ChatConfig) =>
-  apiRequest<ChatConfig>('/admin/chat-config', { method: 'PUT', body: JSON.stringify(config) })
+export const saveChatConfig = (config: ChatConfig, chatbot?: string) =>
+  apiRequest<ChatConfig>(forChatbot('/admin/chat-config', chatbot), {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  })
