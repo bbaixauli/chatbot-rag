@@ -13,15 +13,17 @@ export type ChatEvent =
 /**
  * Envía un mensaje y devuelve los eventos de la respuesta en streaming. Con `scope` se limita
  * la búsqueda a esos documentos y categorías (y se guarda en la conversación); sin indicarlo,
- * se mantiene la limitación que ya tenga la conversación.
+ * se mantiene la limitación que ya tenga la conversación. `chatbot` es el de la conversación.
  */
 export async function* streamChat(
   message: string,
   conversationId: string | null,
   signal?: AbortSignal,
   scope?: SearchScope,
+  chatbot?: string,
 ): AsyncGenerator<ChatEvent> {
   const body: Record<string, unknown> = { message, conversation_id: conversationId }
+  if (chatbot) body.chatbot = chatbot
   if (scope) {
     body.document_ids = scope.documentIds
     body.category_ids = scope.categoryIds

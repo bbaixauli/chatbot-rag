@@ -11,7 +11,7 @@ const msg = (id: number, role: 'user' | 'assistant', content: string) => ({
 })
 
 async function ask(text: string) {
-  await userEvent.type(screen.getByLabelText('Escribe tu mensaje'), `${text}{Enter}`)
+  await userEvent.type(await screen.findByLabelText('Escribe tu mensaje'), `${text}{Enter}`)
 }
 
 describe('ChatPage', () => {

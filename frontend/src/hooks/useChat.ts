@@ -18,11 +18,13 @@ export interface PendingExchange {
 
 interface Options {
   conversationId: string | null
+  /** Identificador del chatbot (sin él, el predeterminado). */
+  chatbot?: string
   onConversationCreated: (id: string) => void
 }
 
 /** Envía mensajes y expone el intercambio en curso mientras llega la respuesta. */
-export function useChat({ conversationId, onConversationCreated }: Options) {
+export function useChat({ conversationId, chatbot, onConversationCreated }: Options) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<PendingExchange | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,7 +59,7 @@ export function useChat({ conversationId, onConversationCreated }: Options) {
       let activeId = conversationId
       let finished = false
       try {
-        const events = streamChat(question, conversationId, controller.signal, scope)
+        const events = streamChat(question, conversationId, controller.signal, scope, chatbot)
         for await (const event of events) {
           if (event.event === 'conversation') {
             activeId = event.data.id
@@ -114,7 +116,7 @@ export function useChat({ conversationId, onConversationCreated }: Options) {
         streamingFor.current = null
       }
     },
-    [conversationId, onConversationCreated, queryClient],
+    [chatbot, conversationId, onConversationCreated, queryClient],
   )
 
   return { send, pending, error, isStreaming: pending !== null }

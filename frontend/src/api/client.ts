@@ -175,9 +175,32 @@ export interface ChatConfig {
   suggested_questions: string[]
 }
 
-export const getChatConfig = () => apiGet<ChatConfig>('/chat/config')
+/** Chatbot que se puede usar (#130). */
+export interface Chatbot {
+  slug: string
+  title: string
+  description: string
+}
 
-export const listConversations = () => apiGet<Conversation[]>('/conversations')
+export const CHATBOTS_KEY = ['chatbots'] as const
+
+/** Añade a la ruta el chatbot (sin él, el servidor usa el predeterminado). */
+export function forChatbot(path: string, chatbot?: string): string {
+  if (!chatbot) return path
+  return `${path}${path.includes('?') ? '&' : '?'}chatbot=${encodeURIComponent(chatbot)}`
+}
+
+export const listChatbots = () => apiGet<Chatbot[]>('/chatbots')
+
+export const getChatConfig = (chatbot?: string) =>
+  apiGet<ChatConfig>(forChatbot('/chat/config', chatbot))
+
+export const listConversations = (chatbot?: string) =>
+  apiGet<Conversation[]>(forChatbot('/conversations', chatbot))
+
+/** La conversación, con el identificador de su chatbot. */
+export const getConversation = (id: string) =>
+  apiGet<Conversation & { chatbot: string }>(`/conversations/${encodeURIComponent(id)}`)
 
 export const renameConversation = (id: string, title: string) =>
   apiRequest<Conversation>(`/conversations/${id}`, {
@@ -192,7 +215,8 @@ export const updateConversationScope = (id: string, scope: SearchScope) =>
     body: JSON.stringify({ document_ids: scope.documentIds, category_ids: scope.categoryIds }),
   })
 
-export const listIndexedDocuments = () => apiGet<IndexedDocument[]>('/documents')
+export const listIndexedDocuments = (chatbot?: string) =>
+  apiGet<IndexedDocument[]>(forChatbot('/documents', chatbot))
 
 export const deleteConversation = (id: string) =>
   apiRequest<void>(`/conversations/${id}`, { method: 'DELETE' })

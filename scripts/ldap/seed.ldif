@@ -25,3 +25,8 @@ dn: cn=chatbot-admins,ou=groups,dc=ejemplo,dc=org
 objectClass: groupOfNames
 cn: chatbot-admins
 member: uid=ana,ou=people,dc=ejemplo,dc=org
+
+dn: cn=rrhh,ou=groups,dc=ejemplo,dc=org
+objectClass: groupOfNames
+cn: rrhh
+member: uid=luis,ou=people,dc=ejemplo,dc=org

@@ -61,7 +61,8 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: /(chat-start|private-sessions|appearance|config|widget|ldap-.*)\.spec\.ts/,
+      testIgnore:
+        /(chat-start|private-sessions|appearance|config|widget|chatbots|ldap-.*)\.spec\.ts/,
     },
     {
       // Cambia la configuración global del chat (mensaje inicial): se ejecuta después del
@@ -104,10 +105,26 @@ export default defineConfig({
       dependencies: ['chromium-app-config'],
     },
     {
+      // Varios chatbots (#130): con más de uno, «/» pasa a ser la pantalla para elegirlo. Va
+      // después de todos y los elimina al terminar.
+      name: 'chromium-chatbots',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: /\/chatbots\.spec\.ts/,
+      dependencies: ['chromium-widget'],
+    },
+    {
       // Instancia con LDAP (ver arriba): acceso anónimo.
       name: 'chromium-ldap',
       use: { ...devices['Desktop Chrome'], baseURL: `http://127.0.0.1:${LDAP_WEB_PORT}` },
       testMatch: /ldap-.*\.spec\.ts/,
+      testIgnore: /ldap-chatbots\.spec\.ts/,
+    },
+    {
+      // Varios chatbots con LDAP (#130), después del resto de la instancia con LDAP.
+      name: 'chromium-ldap-chatbots',
+      use: { ...devices['Desktop Chrome'], baseURL: `http://127.0.0.1:${LDAP_WEB_PORT}` },
+      testMatch: /ldap-chatbots\.spec\.ts/,
+      dependencies: ['chromium-ldap'],
     },
   ],
   webServer: [

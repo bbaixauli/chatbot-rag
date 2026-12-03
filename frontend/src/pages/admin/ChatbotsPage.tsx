@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import {
-  CHATBOTS_KEY,
+  ADMIN_CHATBOTS_KEY,
   createChatbot,
   deleteChatbot,
   forChatbot,
@@ -10,7 +10,7 @@ import {
   type AdminChatbot,
   type ChatbotChanges,
 } from '../../api/chatbots'
-import { ApiError } from '../../api/client'
+import { ApiError, CHATBOTS_KEY } from '../../api/client'
 import { AUTH_SESSION_KEY } from '../../auth/session'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
@@ -40,7 +40,9 @@ export function ChatbotsPage() {
   const changed = async (text: string) => {
     setNotice(text)
     setEditing(null)
-    await queryClient.invalidateQueries({ queryKey: CHATBOTS_KEY })
+    await queryClient.invalidateQueries({ queryKey: ADMIN_CHATBOTS_KEY })
+    // Los que ofrece el chat.
+    void queryClient.invalidateQueries({ queryKey: CHATBOTS_KEY })
     // El acceso anónimo y el widget dependen de si el chatbot está activado y de su grupo.
     void queryClient.invalidateQueries({ queryKey: AUTH_SESSION_KEY })
     void queryClient.invalidateQueries({ queryKey: ['admin', 'widget'] })

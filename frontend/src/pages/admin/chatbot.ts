@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
-import { CHATBOTS_KEY, listAdminChatbots } from '../../api/chatbots'
+import { ADMIN_CHATBOTS_KEY, listAdminChatbots } from '../../api/chatbots'
 
 /** Chatbot elegido en la administración (`?chatbot=`); sin él, el predeterminado. */
 export function useSelectedChatbot(): [string | undefined, (slug: string | undefined) => void] {
@@ -19,5 +19,5 @@ export function useSelectedChatbot(): [string | undefined, (slug: string | undef
 }
 
 export function useAdminChatbots(enabled = true) {
-  return useQuery({ queryKey: CHATBOTS_KEY, queryFn: listAdminChatbots, enabled })
+  return useQuery({ queryKey: ADMIN_CHATBOTS_KEY, queryFn: listAdminChatbots, enabled })
 }

@@ -69,6 +69,14 @@ export const t = {
     anonymousHint: 'Sin cuenta: tus conversaciones solo estarán disponibles durante esta sesión.',
     anonymousError: 'No se pudo acceder de forma anónima. Inténtalo de nuevo.',
   },
+  chooseChatbot: {
+    title: 'Elige un chatbot',
+    hint: 'Cada chatbot responde con sus propios documentos y tiene su historial.',
+    change: 'Cambiar de chatbot',
+    unavailableTitle: 'Chatbot no disponible',
+    unavailable: 'Este chatbot no existe o no tienes acceso a él.',
+    none: 'No hay ningún chatbot disponible para ti.',
+  },
   chatbots: {
     title: 'Chatbots',
     description:
