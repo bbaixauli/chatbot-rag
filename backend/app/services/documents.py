@@ -5,7 +5,7 @@ import hashlib
 import logging
 import uuid
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -817,6 +817,56 @@ class DocumentService:
                 document.category_id = None if category_id is None else int(category_id)
             await session.commit()
             return document
+
+    async def get_many(self, document_ids: Collection[str]) -> Sequence[Document]:
+        """Los documentos que existen de entre `document_ids` (en cualquier orden)."""
+        if not document_ids:
+            return []
+        async with self._sessionmaker() as session:
+            result = await session.scalars(
+                select(Document).where(Document.id.in_(list(document_ids)))
+            )
+            return list(result)
+
+    async def set_category(self, document_ids: Collection[str], category_id: int | None) -> int:
+        """Cambia la categoría de varios documentos a la vez (#139), en una transacción.
+
+        Como `update`, no reindexa: los documentos quedan desactualizados."""
+        if not document_ids:
+            return 0
+        async with self._sessionmaker() as session:
+            result = await session.execute(
+                update(Document)
+                .where(Document.id.in_(list(document_ids)))
+                .values(category_id=category_id)
+                .returning(Document.id)
+            )
+            changed = len(result.all())
+            await session.commit()
+        return changed
+
+    async def delete_many(self, document_ids: Collection[str]) -> int:
+        """Borra varios documentos (#139): de la base de datos en una transacción y después
+        del índice y del disco."""
+        async with self._sessionmaker() as session:
+            documents = list(
+                await session.scalars(select(Document).where(Document.id.in_(list(document_ids))))
+            )
+            removed = [
+                (
+                    document.id,
+                    self._store.for_chatbot(document.chatbot_id),
+                    self.file_path(document),
+                )
+                for document in documents
+            ]
+            for document in documents:
+                await session.delete(document)
+            await session.commit()
+        for document_id, store, path in removed:
+            await self._remove_chunks(store, document_id)
+            path.unlink(missing_ok=True)
+        return len(removed)
 
     async def delete(self, document_id: str) -> bool:
         async with self._sessionmaker() as session:

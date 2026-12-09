@@ -223,12 +223,17 @@ HTML o el primer encabezado o el `title` del front matter del Markdown), descart
 son un título real («Documento1», «Microsoft Word - informe.docx»…); si no tiene uno válido, o
 se marca **Usar el nombre del fichero como título**, es el nombre del fichero. Los documentos
 anteriores a esta versión tienen como título su nombre de fichero. El título se puede cambiar en
-*Administración → Documentos → Editar*, y las referencias, también las de respuestas ya dadas,
-muestran siempre el vigente.
+*Administración → Documentos*, pulsando en él (Intro guarda, Escape cancela) o con **Editar**,
+y las referencias, también las de respuestas ya dadas, muestran siempre el vigente. El fichero
+original se descarga con **Descargar**.
 
 Las **categorías** (un solo nivel y opcionales) agrupan los documentos: se crean en la misma
 página, se eligen al subir (todos los ficheros de la subida van a ella) o al editar el documento,
 y la lista se puede filtrar por categoría.
+
+Con las casillas de la lista se seleccionan varios documentos (o todos los que muestra el
+filtro) para **cambiar su categoría**, **reindexarlos** o **eliminarlos** de una vez. Los que ya
+se están indexando no se vuelven a reindexar.
 
 El título, el nombre del fichero (si es distinto) y la categoría se añaden al texto con el que se
 calcula el vector de cada fragmento (si está activado *Añadir el título, el fichero, la categoría y la

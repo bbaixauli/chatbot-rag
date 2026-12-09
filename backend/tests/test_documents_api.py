@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Chatbot, Document, DocumentStatus
 from app.main import create_app
 from app.services.documents import safe_filename
 from app.services.embeddings import EmbeddingError
@@ -314,3 +314,91 @@ async def test_startup_without_tables_does_not_crash(tmp_path: Path) -> None:
 )
 def test_safe_filename(raw: str, expected: str) -> None:
     assert safe_filename(raw) == expected
+
+
+# --- Acciones sobre varios documentos (#139) ----------------------------------------------
+
+
+async def _bulk(client: AsyncClient, **body: Any) -> Any:
+    return await client.post(f"{URL}/bulk", json=body)
+
+
+async def test_bulk_category_reindex_and_delete(app: FastAPI, admin: AsyncClient) -> None:
+    results = await upload(
+        admin,
+        ("a.md", MARKDOWN.encode()),
+        ("b.md", b"# Otro\n\nTexto distinto."),
+        ("c.html", HTML.encode()),
+    )
+    await drain(app)
+    a, b, c = (r["document"]["id"] for r in results)
+    category = await admin.post("/api/v1/admin/categories", json={"name": "Normativa"})
+    category_id = category.json()["id"]
+
+    # Categoría: los repetidos cuentan una vez y quedan desactualizados (no se reindexa).
+    changed = await _bulk(admin, ids=[a, b, a], action="category", category_id=category_id)
+    assert changed.status_code == 200, changed.text
+    assert changed.json() == {"affected": 2, "skipped": []}
+    listed = {d["id"]: d for d in (await admin.get(URL)).json()}
+    assert [listed[i]["category_id"] for i in (a, b, c)] == [category_id, category_id, None]
+    assert listed[a]["outdated"]
+    assert listed[a]["status"] == "ready"
+    cleared = await _bulk(admin, ids=[a], action="category", category_id=None)
+    assert cleared.json()["affected"] == 1
+    assert (await admin.get(f"{URL}/{a}")).json()["category_id"] is None
+
+    # Reindexar: los que ya están pendientes se omiten.
+    assert (await admin.post(f"{URL}/{c}/reindex")).status_code == 202
+    reindexed = await _bulk(admin, ids=[a, b, c], action="reindex")
+    assert reindexed.json() == {"affected": 2, "skipped": [c]}
+    await drain(app)
+    assert {(await admin.get(f"{URL}/{i}")).json()["status"] for i in (a, b, c)} == {"ready"}
+    assert not any(d["outdated"] for d in (await admin.get(URL)).json())
+
+    # Borrar: filas, vectores y ficheros.
+    deleted = await _bulk(admin, ids=[a, c], action="delete")
+    assert deleted.json() == {"affected": 2, "skipped": []}
+    assert [d["id"] for d in (await admin.get(URL)).json()] == [b]
+    remaining = (await admin.get(f"{URL}/{b}")).json()["chunk_count"]
+    assert await app.state.vector_store.count() == remaining
+    assert len(list(app.state.settings.uploads_dir.iterdir())) == 1
+
+
+async def test_bulk_actions_stay_within_the_chatbot(app: FastAPI, admin: AsyncClient) -> None:
+    async with app.state.sessionmaker() as session:
+        session.add(Chatbot(slug="otro", title="Otro", updated_by="test"))
+        await session.commit()
+    [mine] = await upload(admin, ("a.md", MARKDOWN.encode()))
+    response = await admin.post(
+        URL, params={"chatbot": "otro"}, files=[("files", ("b.md", b"# Otro\n\nTexto."))]
+    )
+    [theirs] = response.json()
+    await drain(app)
+    ids = [mine["document"]["id"], theirs["document"]["id"]]
+    other_category = await admin.post(
+        "/api/v1/admin/categories", params={"chatbot": "otro"}, json={"name": "Ajena"}
+    )
+
+    # Un documento de otro chatbot (o que no existe): no se cambia ninguno.
+    for action in ("category", "reindex", "delete"):
+        assert (await _bulk(admin, ids=ids, action=action)).status_code == 404
+    assert (await _bulk(admin, ids=[ids[0], "nope"], action="delete")).status_code == 404
+    assert len((await admin.get(URL)).json()) == 1
+    assert len((await admin.get(URL, params={"chatbot": "otro"})).json()) == 1
+
+    # La categoría debe ser del chatbot.
+    foreign = await _bulk(
+        admin, ids=ids[:1], action="category", category_id=other_category.json()["id"]
+    )
+    assert foreign.status_code == 422
+    # En el otro chatbot, su documento sí.
+    theirs_only = await admin.post(
+        f"{URL}/bulk", params={"chatbot": "otro"}, json={"ids": ids[1:], "action": "delete"}
+    )
+    assert theirs_only.json() == {"affected": 1, "skipped": []}
+
+    assert (await _bulk(admin, ids=[], action="delete")).status_code == 422
+    assert (await _bulk(admin, ids=ids[:1], action="rename")).status_code == 422
+    assert (await admin.post(f"{URL}/bulk", json={"ids": ids[:1], "action": "delete"})).json()[
+        "affected"
+    ] == 1

@@ -625,6 +625,37 @@ export const t = {
       error: 'Error',
     },
     download: (name: string) => `Descargar ${name}`,
+    downloadShort: 'Descargar',
+    editTitle: (name: string) => `Cambiar el título: ${name}`,
+    newTitle: (name: string) => `Nuevo título de «${name}»`,
+    titleEditHint: 'Intro para guardar, Escape para cancelar.',
+    selectDocument: (name: string) => `Seleccionar «${name}»`,
+    selectAll: 'Seleccionar todos los documentos de la lista',
+    selection: {
+      label: 'Acciones sobre los documentos seleccionados',
+      count: (n: number) =>
+        n === 1 ? '1 documento seleccionado' : `${n} documentos seleccionados`,
+      category: 'Nueva categoría',
+      applyCategory: 'Cambiar categoría',
+      reindex: 'Reindexar',
+      delete: 'Eliminar',
+      clear: 'Quitar selección',
+      confirmDelete: (n: number) =>
+        n === 1
+          ? '¿Eliminar el documento seleccionado? El asistente dejará de usarlo en sus respuestas.'
+          : `¿Eliminar los ${n} documentos seleccionados? El asistente dejará de usarlos en sus respuestas.`,
+      categoryDone: (n: number) =>
+        n === 1
+          ? 'Categoría cambiada en 1 documento: reindéxalo para que la búsqueda la tenga en cuenta.'
+          : `Categoría cambiada en ${n} documentos: reindéxalos para que la búsqueda la tenga en cuenta.`,
+      reindexDone: (n: number, skipped: number) =>
+        `${n === 1 ? '1 documento enviado' : `${n} documentos enviados`} a reindexar` +
+        (skipped
+          ? ` (${skipped === 1 ? '1 ya se estaba indexando' : `${skipped} ya se estaban indexando`}).`
+          : '.'),
+      deleteDone: (n: number) =>
+        n === 1 ? '1 documento eliminado.' : `${n} documentos eliminados.`,
+    },
     openUrl: (url: string) => `Abrir ${url} (en otra pestaña)`,
     refresh: 'Comprobar ahora',
     checked: (at: string) => `Comprobado: ${at}`,

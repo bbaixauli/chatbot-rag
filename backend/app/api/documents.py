@@ -78,6 +78,28 @@ class DocumentUpdate(BaseModel):
     category_id: int | None = None
 
 
+# Documentos que se pueden cambiar de una vez (#139).
+MAX_BULK = 500
+
+
+class BulkIn(BaseModel):
+    """Acción sobre varios documentos del chatbot (#139): cambiar la categoría (`category_id`,
+    `null`: sin categoría), reindexar o borrar."""
+
+    ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        min_length=1, max_length=MAX_BULK
+    )
+    action: Literal["category", "reindex", "delete"]
+    category_id: int | None = None
+
+
+class BulkOut(BaseModel):
+    # Documentos cambiados, reindexados o borrados.
+    affected: int
+    # Los que no se han reindexado porque ya están pendientes o indexándose.
+    skipped: list[str] = []
+
+
 class UrlsIn(BaseModel):
     """Direcciones web que se añaden como documentos (#78)."""
 
@@ -281,6 +303,30 @@ async def reindex_all(
 async def reindex_outdated(chatbot: AdminChatbotDep, service: DocumentsDep) -> ReindexAllOut:
     """Reindexa solo los documentos desactualizados (p. ej. tras cambiar su título)."""
     return ReindexAllOut(scheduled=await service.reindex_outdated(chatbot.id))
+
+
+@router.post("/bulk", response_model=BulkOut)
+async def bulk_action(body: BulkIn, chatbot: AdminChatbotDep, service: DocumentsDep) -> BulkOut:
+    """Cambia la categoría, reindexa o borra varios documentos del chatbot (#139).
+
+    Si alguno no existe o es de otro chatbot, no se hace nada (404). La categoría y el borrado
+    se aplican en una transacción; al reindexar se omiten los que ya están pendientes o
+    indexándose. Como el cambio individual, cambiar la categoría no reindexa."""
+    ids = list(dict.fromkeys(body.ids))
+    documents = await service.get_many(ids)
+    if len(documents) != len(ids) or any(d.chatbot_id != chatbot.id for d in documents):
+        raise document_not_found()
+    if body.action == "category":
+        await _check_category(service, body.category_id, chatbot.id)
+        return BulkOut(affected=await service.set_category(ids, body.category_id))
+    if body.action == "delete":
+        return BulkOut(affected=await service.delete_many(ids))
+    busy = {DocumentStatus.PENDING.value, DocumentStatus.PROCESSING.value}
+    skipped = [d.id for d in documents if d.status in busy]
+    for document_id in ids:
+        if document_id not in skipped:
+            await service.reindex(document_id)
+    return BulkOut(affected=len(ids) - len(skipped), skipped=skipped)
 
 
 @router.get("/{document_id}", response_model=DocumentOut)
