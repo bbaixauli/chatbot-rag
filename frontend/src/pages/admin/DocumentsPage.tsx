@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { ApiError } from '../../api/client'
 import {
   ACCEPTED_EXTENSIONS,
   addUrls,
+  bulkDocuments,
   deleteDocument,
   documentFileUrl,
   getIndexStats,
@@ -16,6 +17,7 @@ import {
   refreshDocument,
   updateDocument,
   uploadDocument,
+  type BulkAction,
   type Category,
   type DocumentItem,
   type DocumentStatus,
@@ -92,6 +94,14 @@ export function DocumentsPage() {
   const [urlText, setUrlText] = useState('')
   const [addingUrls, setAddingUrls] = useState(false)
   const [urlError, setUrlError] = useState<string | null>(null)
+  // Selección (#139): se descarta al cambiar de chatbot o de filtro (otra lista).
+  const listKey = `${chatbot ?? ''}|${filter}`
+  const [selection, setSelection] = useState<{ key: string; ids: Set<string> }>({
+    key: listKey,
+    ids: new Set(),
+  })
+  const [bulkCategory, setBulkCategory] = useState(NONE)
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null)
 
   const documents = useQuery({
     queryKey: [...DOCUMENTS_KEY, chatbot ?? null],
@@ -130,7 +140,25 @@ export function DocumentsPage() {
     onSettled: refresh,
   })
   const check = useMutation({ mutationFn: refreshDocument, onSettled: refresh })
+  const bulk = useMutation({
+    mutationFn: ({ ids, action }: { ids: string[]; action: BulkAction }) =>
+      bulkDocuments(ids, action, { categoryId: toCategoryId(bulkCategory), chatbot }),
+    onMutate: () => setBulkNotice(null),
+    onSuccess: (result, { action }) => {
+      setSelection({ key: listKey, ids: new Set() })
+      const notices = t.documents.selection
+      setBulkNotice(
+        action === 'category'
+          ? notices.categoryDone(result.affected)
+          : action === 'reindex'
+            ? notices.reindexDone(result.affected, result.skipped.length)
+            : notices.deleteDone(result.affected),
+      )
+    },
+    onSettled: refresh,
+  })
   const actionFailed =
+    bulk.isError ||
     remove.isError ||
     reindex.isError ||
     reindexEverything.isError ||
@@ -243,6 +271,27 @@ export function DocumentsPage() {
       filter === ALL ||
       (filter === NONE ? d.category_id === null : d.category_id === Number(filter)),
   )
+  const selectedIds = selection.key === listKey ? selection.ids : new Set<string>()
+  const selected = visible.filter((d) => selectedIds.has(d.id)).map((d) => d.id)
+  const allSelected = visible.length > 0 && selected.length === visible.length
+
+  function toggle(ids: string[], on: boolean) {
+    const next = new Set(selectedIds)
+    for (const id of ids) {
+      if (on) next.add(id)
+      else next.delete(id)
+    }
+    setSelection({ key: listKey, ids: next })
+  }
+
+  function runBulk(action: BulkAction) {
+    if (
+      action === 'delete' &&
+      !window.confirm(t.documents.selection.confirmDelete(selected.length))
+    )
+      return
+    bulk.mutate({ ids: selected, action })
+  }
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6">
@@ -423,6 +472,59 @@ export function DocumentsPage() {
             </select>
           </label>
         )}
+        <p role="status" className="text-sm">
+          {bulkNotice}
+        </p>
+        {selected.length > 0 && (
+          <div
+            role="group"
+            aria-label={t.documents.selection.label}
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-borde bg-fondo-alt px-3 py-2"
+          >
+            <p className="text-sm font-medium">{t.documents.selection.count(selected.length)}</p>
+            <label className="flex items-center gap-2 text-sm">
+              {t.documents.selection.category}
+              <select
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+                className="campo text-sm"
+              >
+                <CategoryOptions categories={categoryList} />
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={bulk.isPending}
+              onClick={() => runBulk('category')}
+              className="btn btn-secundario"
+            >
+              {t.documents.selection.applyCategory}
+            </button>
+            <button
+              type="button"
+              disabled={bulk.isPending}
+              onClick={() => runBulk('reindex')}
+              className="btn btn-secundario"
+            >
+              {t.documents.selection.reindex}
+            </button>
+            <button
+              type="button"
+              disabled={bulk.isPending}
+              onClick={() => runBulk('delete')}
+              className="btn btn-peligro"
+            >
+              {t.documents.selection.delete}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelection({ key: listKey, ids: new Set() })}
+              className="btn btn-terciario"
+            >
+              {t.documents.selection.clear}
+            </button>
+          </div>
+        )}
         {documents.isPending ? (
           <p className="text-texto-secundario">{t.common.loading}</p>
         ) : documents.isError ? (
@@ -444,6 +546,22 @@ export function DocumentsPage() {
               <caption className="sr-only">{t.documents.tableCaption}</caption>
               <thead className="bg-fondo-alt text-texto-secundario">
                 <tr>
+                  <th scope="col" className="w-0 px-3 py-2">
+                    <input
+                      type="checkbox"
+                      aria-label={t.documents.selectAll}
+                      checked={allSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selected.length > 0 && !allSelected
+                      }}
+                      onChange={(e) =>
+                        toggle(
+                          visible.map((d) => d.id),
+                          e.target.checked,
+                        )
+                      }
+                    />
+                  </th>
                   {Object.values(t.documents.columns).map((label) => (
                     <th key={label} scope="col" className="px-3 py-2 font-medium">
                       {label}
@@ -467,20 +585,32 @@ export function DocumentsPage() {
                   ) : (
                     <tr key={d.id} className="border-t border-borde align-top">
                       <td className="px-3 py-2">
-                        <a
-                          href={documentFileUrl(d.id)}
-                          download={d.filename}
-                          aria-label={t.documents.download(d.title)}
-                        >
-                          {d.title}
-                        </a>
-                        {d.source_url ? (
-                          <SourceStatus document={d} url={d.source_url} />
-                        ) : (
-                          d.title !== d.filename && (
-                            <p className="text-xs break-all text-texto-secundario">{d.filename}</p>
-                          )
-                        )}
+                        <input
+                          type="checkbox"
+                          aria-label={t.documents.selectDocument(d.title)}
+                          checked={selectedIds.has(d.id)}
+                          onChange={(e) => toggle([d.id], e.target.checked)}
+                          className="mt-1"
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        {/* Ancho máximo: los nombres largos se recortan (texto completo en
+                            `title`) para que las acciones queden a la vista (#139). */}
+                        <div className="max-w-80">
+                          <TitleEditor document={d} onSaved={refresh} />
+                          {d.source_url ? (
+                            <SourceStatus document={d} url={d.source_url} />
+                          ) : (
+                            d.title !== d.filename && (
+                              <p
+                                title={d.filename}
+                                className="truncate text-xs text-texto-secundario"
+                              >
+                                {d.filename}
+                              </p>
+                            )
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2">
                         {d.category_id === null ? '—' : categoryName.get(d.category_id)}
@@ -507,6 +637,14 @@ export function DocumentsPage() {
                       </td>
                       <td className="px-3 py-2">
                         <div className="flex gap-2">
+                          <a
+                            href={documentFileUrl(d.id)}
+                            download={d.filename}
+                            aria-label={t.documents.download(d.title)}
+                            className="btn btn-secundario"
+                          >
+                            {t.documents.downloadShort}
+                          </a>
                           {d.source_url && (
                             <button
                               type="button"
@@ -575,7 +713,7 @@ function SourceStatus({ document, url }: { document: DocumentItem; url: string }
   const notFound = document.source_not_found ?? 0
   return (
     <>
-      <p className="text-xs break-all">
+      <p title={url} className="truncate text-xs">
         <a
           href={url}
           target="_blank"
@@ -592,6 +730,114 @@ function SourceStatus({ document, url }: { document: DocumentItem; url: string }
         </p>
       )}
     </>
+  )
+}
+
+/** Título del documento: al pulsarlo se convierte en un campo para cambiarlo (#139). */
+function TitleEditor({
+  document,
+  onSaved,
+}: {
+  document: DocumentItem
+  onSaved: () => Promise<unknown>
+}) {
+  const hintId = useId()
+  const [editing, setEditing] = useState(false)
+  const [title, setTitle] = useState(document.title)
+  const button = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
+  const save = useMutation({
+    mutationFn: () => updateDocument(document.id, { title: title.trim() }),
+    onSuccess: async () => {
+      await onSaved()
+      close()
+    },
+  })
+
+  useEffect(() => {
+    // Al terminar de editar, el foco vuelve al título.
+    if (!editing && returnFocus.current) {
+      returnFocus.current = false
+      button.current?.focus()
+    }
+  }, [editing])
+
+  function open() {
+    setTitle(document.title)
+    save.reset()
+    setEditing(true)
+  }
+
+  function close() {
+    returnFocus.current = true
+    setEditing(false)
+  }
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (!title.trim() || save.isPending) return
+    if (title.trim() === document.title) close()
+    else save.mutate()
+  }
+
+  if (!editing) {
+    return (
+      <button
+        ref={button}
+        type="button"
+        title={document.title}
+        aria-label={t.documents.editTitle(document.title)}
+        onClick={open}
+        className="block max-w-full cursor-text truncate text-left font-medium hover:underline"
+      >
+        {document.title}
+      </button>
+    )
+  }
+  return (
+    <form
+      onSubmit={onSubmit}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          close()
+        }
+      }}
+      className="flex flex-col gap-1"
+    >
+      <input
+        value={title}
+        maxLength={255}
+        autoFocus
+        aria-label={t.documents.newTitle(document.title)}
+        aria-describedby={hintId}
+        aria-invalid={!title.trim()}
+        onChange={(e) => setTitle(e.target.value)}
+        className="campo w-full text-sm"
+      />
+      <span id={hintId} className="text-xs text-texto-secundario">
+        {t.documents.titleEditHint}
+      </span>
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={!title.trim() || save.isPending}
+          className="btn btn-primario"
+        >
+          {t.documents.save}
+        </button>
+        <button type="button" onClick={close} className="btn btn-secundario">
+          {t.documents.cancel}
+        </button>
+      </div>
+      {save.isError && (
+        <p role="alert" className="text-xs text-error">
+          {save.error instanceof ApiError && save.error.detail
+            ? save.error.detail
+            : t.documents.actionError}
+        </p>
+      )}
+    </form>
   )
 }
 
@@ -622,7 +868,7 @@ function EditRow({ document, categories, onClose, onSaved }: EditRowProps) {
 
   return (
     <tr className="border-t border-borde bg-fondo-alt align-top">
-      <td colSpan={Object.keys(t.documents.columns).length} className="px-3 py-3">
+      <td colSpan={Object.keys(t.documents.columns).length + 1} className="px-3 py-3">
         <form
           onSubmit={onSubmit}
           onKeyDown={(e) => {

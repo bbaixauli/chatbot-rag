@@ -132,6 +132,29 @@ export const updateDocument = (
     body: JSON.stringify(changes),
   })
 
+/** Acción sobre varios documentos del chatbot (#139). */
+export type BulkAction = 'category' | 'reindex' | 'delete'
+
+export interface BulkResult {
+  /** Documentos cambiados, reindexados o borrados. */
+  affected: number
+  /** Los que no se han reindexado porque ya estaban pendientes o indexándose. */
+  skipped: string[]
+}
+
+/** Cambia la categoría (`null`: sin categoría), reindexa o borra varios documentos a la vez. */
+export const bulkDocuments = (
+  ids: string[],
+  action: BulkAction,
+  { categoryId = null, chatbot }: { categoryId?: number | null; chatbot?: string } = {},
+) =>
+  apiRequest<BulkResult>(forChatbot('/admin/documents/bulk', chatbot), {
+    method: 'POST',
+    body: JSON.stringify(
+      action === 'category' ? { ids, action, category_id: categoryId } : { ids, action },
+    ),
+  })
+
 export const deleteDocument = (id: string) =>
   apiRequest<void>(`/admin/documents/${id}`, { method: 'DELETE' })
 

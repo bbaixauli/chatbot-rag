@@ -223,6 +223,193 @@ describe('DocumentsPage', () => {
     expect(api.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
   })
 
+  it('cambia el título pulsando en él: Intro guarda, Escape cancela (#139)', async () => {
+    const bodies: unknown[] = []
+    const { state, api } = documentsApi([doc('1', 'nor13.pdf', { title: 'Normativa' })], {
+      'PATCH /admin/documents/1': (init) => {
+        const body = JSON.parse(init!.body as string) as { title: string }
+        bodies.push(body)
+        state.docs = [{ ...state.docs[0], title: body.title }]
+        return jsonResponse(state.docs[0])
+      },
+    })
+    renderApp('/admin/documents')
+
+    // Escape: no guarda y el foco vuelve al título.
+    const title = await screen.findByRole('button', { name: 'Cambiar el título: Normativa' })
+    await userEvent.click(title)
+    let input = screen.getByRole('textbox', { name: 'Nuevo título de «Normativa»' })
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Normativa')
+    expect(input).toHaveAccessibleDescription('Intro para guardar, Escape para cancelar.')
+    await userEvent.type(input, ' cambiada{Escape}')
+    expect(screen.queryByRole('textbox', { name: /Nuevo título/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Cambiar el título: Normativa' })).toHaveFocus()
+
+    // Vacío: no se puede guardar.
+    await userEvent.click(screen.getByRole('button', { name: 'Cambiar el título: Normativa' }))
+    input = screen.getByRole('textbox', { name: 'Nuevo título de «Normativa»' })
+    await userEvent.clear(input)
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    await userEvent.type(input, '   {Enter}')
+    expect(api.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+
+    // Intro: guarda el título sin espacios sobrantes.
+    await userEvent.clear(input)
+    await userEvent.type(input, ' Normativa de acceso {Enter}')
+    expect(
+      await screen.findByRole('button', { name: 'Cambiar el título: Normativa de acceso' }),
+    ).toHaveFocus()
+    expect(bodies).toEqual([{ title: 'Normativa de acceso' }])
+    // La descarga sigue disponible en su botón.
+    expect(screen.getByRole('link', { name: 'Descargar Normativa de acceso' })).toHaveTextContent(
+      'Descargar',
+    )
+  })
+
+  it('muestra el error al cambiar el título en línea', async () => {
+    documentsApi([doc('1', 'a.md')], {
+      'PATCH /admin/documents/1': () =>
+        jsonResponse({ detail: 'El título no puede estar vacío' }, 422),
+    })
+    renderApp('/admin/documents')
+    await userEvent.click(await screen.findByRole('button', { name: 'Cambiar el título: a.md' }))
+    const input = screen.getByRole('textbox', { name: 'Nuevo título de «a.md»' })
+    await userEvent.type(input, 'x{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('El título no puede estar vacío')
+    expect(input).toBeVisible()
+  })
+
+  it('recorta los nombres largos y los muestra enteros al pasar el ratón (#139)', async () => {
+    const long = `${'informe-anual-de-actividad-'.repeat(4)}2026.pdf`
+    documentsApi([
+      doc('1', long, { title: 'Informe anual' }),
+      doc('2', 'web.html', {
+        kind: 'web',
+        source_url: `https://intranet.ejemplo.org/${'normas/'.repeat(10)}`,
+      }),
+    ])
+    renderApp('/admin/documents')
+
+    const file = await screen.findByText(long)
+    expect(file).toHaveClass('truncate')
+    expect(file).toHaveAttribute('title', long)
+    const title = screen.getByRole('button', { name: 'Cambiar el título: Informe anual' })
+    expect(title).toHaveClass('truncate')
+    expect(title).toHaveAttribute('title', 'Informe anual')
+    const url = screen.getByRole('link', { name: /^Abrir https:\/\/intranet/ })
+    expect(url.parentElement).toHaveClass('truncate')
+    expect(url.parentElement).toHaveAttribute('title', expect.stringContaining('normas/normas'))
+  })
+
+  it('cambia la categoría, reindexa y elimina varios documentos a la vez (#139)', async () => {
+    const calls: { url: string; body: unknown }[] = []
+    const { state } = documentsApi(
+      [doc('1', 'a.md'), doc('2', 'b.md'), doc('3', 'c.md')],
+      {
+        'POST /admin/documents/bulk': (init, url) => {
+          const body = JSON.parse(init!.body as string) as {
+            ids: string[]
+            action: string
+            category_id?: number | null
+          }
+          calls.push({ url, body })
+          if (body.action === 'category') {
+            state.docs = state.docs.map((d) =>
+              body.ids.includes(d.id) ? { ...d, category_id: body.category_id ?? null } : d,
+            )
+            return jsonResponse({ affected: body.ids.length, skipped: [] })
+          }
+          if (body.action === 'reindex') return jsonResponse({ affected: 1, skipped: ['3'] })
+          state.docs = state.docs.filter((d) => !body.ids.includes(d.id))
+          return jsonResponse({ affected: body.ids.length, skipped: [] })
+        },
+      },
+      [rrhh, calidad],
+    )
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    renderApp('/admin/documents')
+
+    // Sin selección no hay barra de acciones.
+    const all = await screen.findByRole('checkbox', {
+      name: 'Seleccionar todos los documentos de la lista',
+    })
+    expect(screen.queryByRole('group', { name: /seleccionados/ })).toBeNull()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar «a.md»' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar «b.md»' }))
+    expect(all).toBePartiallyChecked()
+    const bar = screen.getByRole('group', {
+      name: 'Acciones sobre los documentos seleccionados',
+    })
+    expect(bar).toHaveTextContent('2 documentos seleccionados')
+
+    // Categoría.
+    await userEvent.selectOptions(
+      within(bar).getByRole('combobox', { name: 'Nueva categoría' }),
+      'Calidad',
+    )
+    await userEvent.click(within(bar).getByRole('button', { name: 'Cambiar categoría' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Categoría cambiada en 2 documentos',
+    )
+    expect(calls[0].body).toEqual({ ids: ['1', '2'], action: 'category', category_id: 2 })
+    expect(screen.getByRole('row', { name: /a\.md/ })).toHaveTextContent('Calidad')
+    // Tras la acción se quita la selección.
+    expect(screen.queryByRole('group', { name: /seleccionados/ })).toBeNull()
+    expect(all).not.toBeChecked()
+
+    // Reindexar todos: se indica los que ya se estaban indexando.
+    await userEvent.click(all)
+    expect(all).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: 'Reindexar' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '1 documento enviado a reindexar (1 ya se estaba indexando).',
+    )
+    expect(calls[1].body).toEqual({ ids: ['1', '2', '3'], action: 'reindex' })
+
+    // Eliminar: pide confirmación con el número de documentos.
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar «a.md»' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar «c.md»' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Eliminar' }))
+    expect(confirm).toHaveBeenLastCalledWith(
+      '¿Eliminar los 2 documentos seleccionados? El asistente dejará de usarlos en sus respuestas.',
+    )
+    expect(calls).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Eliminar' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('2 documentos eliminados.')
+    expect(calls[2].body).toEqual({ ids: ['1', '3'], action: 'delete' })
+    await waitFor(() => expect(screen.queryByRole('row', { name: /a\.md/ })).toBeNull())
+    expect(screen.getByRole('row', { name: /b\.md/ })).toBeVisible()
+  })
+
+  it('descarta la selección al cambiar el filtro y muestra los errores (#139)', async () => {
+    documentsApi(
+      [doc('1', 'a.md', { category_id: 1 }), doc('2', 'b.md')],
+      { 'POST /admin/documents/bulk': () => jsonResponse({}, 500) },
+      [rrhh],
+    )
+    renderApp('/admin/documents')
+
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar «a.md»' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reindexar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo completar la acción.')
+    // El error no quita la selección.
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar «a.md»' })).toBeChecked()
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Categoría' }),
+      'Recursos humanos',
+    )
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar «a.md»' })).not.toBeChecked()
+    expect(screen.queryByRole('group', { name: /seleccionados/ })).toBeNull()
+
+    // «Quitar selección».
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar «a.md»' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Quitar selección' }))
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar «a.md»' })).not.toBeChecked()
+    expect(screen.queryByRole('group', { name: /seleccionados/ })).toBeNull()
+  })
+
   it('muestra el resumen generado o por qué no se pudo generar (#64)', async () => {
     documentsApi([
       doc('1', 'a.md', { summary: 'Norma sobre el acceso a los sistemas.' }),
@@ -254,7 +441,9 @@ describe('DocumentsPage', () => {
     renderApp('/admin/documents')
     const filter = await screen.findByRole('combobox', { name: 'Categoría' })
     const names = () =>
-      screen.getAllByRole('link', { name: /^Descargar/ }).map((link) => link.textContent)
+      screen
+        .getAllByRole('link', { name: /^Descargar / })
+        .map((link) => link.getAttribute('aria-label')?.replace('Descargar ', ''))
 
     expect(names()).toEqual(['a.md', 'b.md', 'c.md'])
     await userEvent.selectOptions(filter, 'Recursos humanos')

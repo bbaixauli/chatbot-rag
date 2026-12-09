@@ -56,7 +56,7 @@ test('sube PDF, Markdown y HTML y quedan indexados', async ({ page }) => {
     await expect(row(page, name).getByText('Indexado')).toBeVisible()
   }
   await expect(row(page, 'manual-empleado.pdf')).toContainText('PDF')
-  await expect(row(page, 'manual-empleado.pdf').getByRole('cell').nth(5)).toHaveText('3')
+  await expect(row(page, 'manual-empleado.pdf').getByRole('cell').nth(6)).toHaveText('3')
   await expect(row(page, 'politica-gastos.html')).toContainText('HTML')
   // Títulos: el de la página HTML, el primer encabezado del Markdown y, sin metadatos, el
   // nombre del fichero del PDF.
@@ -386,4 +386,64 @@ test('añade una página web por su dirección y la cita con un enlace a ella', 
     .getByRole('region', { name: 'Fuentes' })
     .getByRole('link', { name: /Abrir fuente: \[\d\] Seguro de viaje/ })
   await expect(link).toHaveAttribute('href', url)
+})
+
+test('cambia el título en línea y actúa sobre varios documentos a la vez (#139)', async ({
+  page,
+}) => {
+  await openDocuments(page)
+  const file = (name: string, text: string) => ({
+    name,
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(text),
+  })
+  await page
+    .getByTestId('file-input')
+    .setInputFiles([
+      file('lote-uno.md', '# Lote uno\n\nPrimer documento del lote de prueba.'),
+      file('lote-dos.md', '# Lote dos\n\nSegundo documento del lote de prueba.'),
+    ])
+  const uno = row(page, 'lote-uno\\.md')
+  const dos = row(page, 'lote-dos\\.md')
+  await expect(uno.getByText('Indexado')).toBeVisible()
+  await expect(dos.getByText('Indexado')).toBeVisible()
+
+  // Título: se pulsa, se escribe y se guarda con Intro.
+  await uno.getByRole('button', { name: 'Cambiar el título: Lote uno' }).click()
+  await uno.getByRole('textbox', { name: 'Nuevo título de «Lote uno»' }).fill('Lote primero')
+  await page.keyboard.press('Enter')
+  await expect(uno.getByRole('button', { name: 'Cambiar el título: Lote primero' })).toBeFocused()
+  await expect(uno).toContainText('Desactualizado')
+
+  // Categoría de los dos a la vez.
+  const categories = page.getByRole('region', { name: 'Categorías' })
+  await categories.getByRole('textbox', { name: 'Nueva categoría' }).fill('Lote')
+  await categories.getByRole('button', { name: 'Añadir' }).click()
+  await uno.getByRole('checkbox', { name: 'Seleccionar «Lote primero»' }).check()
+  await dos.getByRole('checkbox', { name: 'Seleccionar «Lote dos»' }).check()
+  const bar = page.getByRole('group', { name: 'Acciones sobre los documentos seleccionados' })
+  await expect(bar).toContainText('2 documentos seleccionados')
+  await bar.getByRole('combobox', { name: 'Nueva categoría' }).selectOption('Lote')
+  await bar.getByRole('button', { name: 'Cambiar categoría' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Categoría cambiada' })).toContainText(
+    'en 2 documentos',
+  )
+  await expect(uno).toContainText('Lote')
+  await expect(dos).toContainText('Lote')
+  await expect(bar).toBeHidden()
+
+  // Reindexar y eliminar los de la categoría.
+  await page.getByRole('combobox', { name: 'Categoría', exact: true }).selectOption('Lote')
+  await page.getByRole('checkbox', { name: 'Seleccionar todos los documentos de la lista' }).check()
+  await bar.getByRole('button', { name: 'Reindexar' }).click()
+  await expect(uno).not.toContainText('Desactualizado')
+  await expect(uno.getByText('Indexado')).toBeVisible()
+
+  await page.getByRole('checkbox', { name: 'Seleccionar todos los documentos de la lista' }).check()
+  page.once('dialog', (dialog) => void dialog.accept())
+  await bar.getByRole('button', { name: 'Eliminar' }).click()
+  await expect(page.getByText('No hay documentos en esta categoría.')).toBeVisible()
+  page.once('dialog', (dialog) => void dialog.accept())
+  await categories.getByRole('button', { name: 'Eliminar la categoría «Lote»' }).click()
+  await expect(categories).not.toContainText('Lote')
 })
