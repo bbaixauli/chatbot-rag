@@ -112,6 +112,28 @@ test('se usa desde una web de un origen permitido y la conversación sigue al na
   await expect(launcher).toBeFocused()
 })
 
+test('tiene el mismo tamaño aunque la web cambie su tamaño de letra raíz (#143)', async ({
+  page,
+}) => {
+  const sizes = async () => {
+    const launcher = await page.getByRole('button', { name: 'Abrir el chat' }).boundingBox()
+    await page.getByRole('button', { name: 'Abrir el chat' }).click()
+    const panel = await page.getByRole('dialog', { name: 'Asistente' }).boundingBox()
+    await page.keyboard.press('Escape')
+    return { launcher, panel }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await hostWeb(page)
+  const normal = await sizes()
+  expect(normal.launcher?.width).toBe(56)
+  expect(normal.panel?.width).toBe(384)
+
+  for (const size of ['10px', '20px']) {
+    await page.addStyleTag({ content: `html { font-size: ${size}; }` })
+    expect(await sizes()).toEqual(normal)
+  }
+})
+
 test('no aparece en una web que no está entre los orígenes permitidos', async ({ page }) => {
   const config = page.waitForResponse((r) => r.url().endsWith('/api/v1/widget/config'))
   await hostWeb(page, OTHER_HOST)
