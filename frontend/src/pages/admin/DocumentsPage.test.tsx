@@ -607,18 +607,25 @@ describe('DocumentsPage', () => {
       'Recursos humanos',
     )
     const urls = screen.getByRole('textbox', { name: 'Direcciones web (una por línea)' })
-    await userEvent.type(urls, ` ${page} {Enter}{Enter}https://intranet/no{Enter}${page}`)
+    await userEvent.type(
+      urls,
+      ` ${page} {Enter}{Enter}https://intranet/no   Normativa  interna {Enter}${page} Otro`,
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Añadir direcciones' }))
 
     const uploads = await screen.findByRole('region', { name: 'Subidas' })
     await waitFor(() =>
       expect(within(uploads).getByText(page).nextSibling).toHaveTextContent('Subido'),
     )
-    expect(within(uploads).getByText('https://intranet/no').nextSibling).toHaveTextContent(
-      'No encontrado (404)',
-    )
+    expect(
+      within(uploads).getByText('https://intranet/no · Normativa interna').nextSibling,
+    ).toHaveTextContent('No encontrado (404)')
+    // El título va tras la dirección; en las repetidas vale la primera línea (#141).
     expect(body).toEqual({
-      urls: [page, 'https://intranet/no'],
+      urls: [
+        { url: page, title: null },
+        { url: 'https://intranet/no', title: 'Normativa interna' },
+      ],
       use_filename: false,
       category_id: 1,
     })
@@ -685,6 +692,23 @@ describe('DocumentsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Añadir direcciones' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent('Como mucho 50 direcciones de una vez.')
+    expect(api.mock.calls.some(([url]) => String(url).endsWith('/urls'))).toBe(false)
+  })
+
+  it('no envía un título demasiado largo (#141)', async () => {
+    const { api } = documentsApi([])
+    renderApp('/admin/documents')
+    const urls = await screen.findByRole('textbox', { name: 'Direcciones web (una por línea)' })
+    expect(urls).toHaveAccessibleDescription(/escríbelo en la misma línea, tras la dirección/)
+
+    fireEvent.change(urls, {
+      target: { value: `https://intranet/a Bien\nhttps://intranet/b ${'x'.repeat(256)}` },
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Añadir direcciones' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'El título de https://intranet/b tiene más de 255 caracteres.',
+    )
     expect(api.mock.calls.some(([url]) => String(url).endsWith('/urls'))).toBe(false)
   })
 

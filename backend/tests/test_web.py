@@ -61,7 +61,9 @@ async def admin(client: AsyncClient) -> AsyncClient:
     return client
 
 
-async def add(client: AsyncClient, *urls: str, **options: Any) -> list[dict[str, Any]]:
+async def add(
+    client: AsyncClient, *urls: str | dict[str, str | None], **options: Any
+) -> list[dict[str, Any]]:
     response = await client.post(URLS, json={"urls": list(urls), **options})
     assert response.status_code == 200, response.text
     results: list[dict[str, Any]] = response.json()
@@ -200,6 +202,47 @@ async def test_category_and_filename_title_are_applied(admin: AsyncClient, serve
         "gastos.html",
         category,
     )
+
+
+async def test_the_title_given_with_the_url_is_used(admin: AsyncClient, server: Server) -> None:
+    # Contenidos distintos: si no, serían duplicados.
+    for name in ("gastos", "viajes", "dietas", "otra", "ayudas"):
+        server.page(f"https://intranet/{name}", PAGE.replace("gastos", name), "text/html")
+
+    results = await add(
+        admin,
+        {"url": "https://intranet/gastos", "title": "  Normativa   de gastos "},
+        # El título indicado gana a «usar el nombre del fichero»; sin él (o vacío), se aplica.
+        {"url": "https://intranet/viajes", "title": None},
+        {"url": "https://intranet/dietas", "title": "   "},
+        # Repetida: vale el título de la primera.
+        {"url": "https://intranet/gastos", "title": "Otro título"},
+        # Mezclada con el formato anterior (solo la dirección).
+        "https://intranet/otra",
+        use_filename=True,
+    )
+
+    assert [(r["filename"], r["document"]["title"]) for r in results] == [
+        ("https://intranet/gastos", "Normativa de gastos"),
+        ("https://intranet/viajes", "viajes.html"),
+        ("https://intranet/dietas", "dietas.html"),
+        ("https://intranet/otra", "otra.html"),
+    ]
+    # Sin `use_filename`, el título indicado gana también al de la página.
+    [ayudas] = await add(admin, {"url": "https://intranet/ayudas", "title": "Ayudas"})
+    assert ayudas["document"]["title"] == "Ayudas"
+
+
+async def test_a_title_does_not_change_an_already_added_url(
+    admin: AsyncClient, server: Server
+) -> None:
+    server.page("https://intranet/gastos", PAGE, "text/html")
+    [first] = await add(admin, "https://intranet/gastos")
+
+    [again] = await add(admin, {"url": "https://intranet/gastos", "title": "Nuevo título"})
+
+    assert again["duplicate"] is True
+    assert again["document"]["title"] == first["document"]["title"] != "Nuevo título"
 
 
 async def test_pages_in_other_encodings(admin: AsyncClient, server: Server) -> None:
@@ -441,6 +484,12 @@ async def test_url_requests_are_validated(admin: AsyncClient, client: AsyncClien
     assert (await admin.post(URLS, json={"urls": many})).status_code == 422
     missing = await admin.post(URLS, json={"urls": ["https://intranet/a"], "category_id": 999})
     assert missing.status_code == 422
+    long_title = {"url": "https://intranet/a", "title": "x" * 256}
+    too_long = await admin.post(URLS, json={"urls": [long_title]})
+    assert too_long.status_code == 422
+    assert "El título no puede tener más de 255 caracteres" in too_long.text
+    no_url = await admin.post(URLS, json={"urls": [{"url": "", "title": "Sin dirección"}]})
+    assert no_url.status_code == 422
     await admin.delete("/api/v1/admin/session")
     assert (await client.post(URLS, json={"urls": ["https://intranet/a"]})).status_code == 401
 

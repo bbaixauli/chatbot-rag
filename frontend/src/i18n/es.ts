@@ -666,10 +666,13 @@ export const t = {
         : `No encontrado en las ${n} últimas comprobaciones`,
     urls: {
       label: 'Direcciones web (una por línea)',
-      hint: 'De las páginas web se guarda su contenido principal (sin menús ni pies); los PDF y documentos de Office, tal cual. Las referencias del chat enlazan a la dirección original.',
+      hint: 'Para darle un título, escríbelo en la misma línea, tras la dirección y un espacio; si no, se toma el del documento. De las páginas web se guarda su contenido principal (sin menús ni pies); los PDF y documentos de Office, tal cual. Las referencias del chat enlazan a la dirección original.',
       add: 'Añadir direcciones',
       adding: 'Descargando…',
       tooMany: (max: number) => `Como mucho ${max} direcciones de una vez.`,
+      titleTooLong: (url: string, max: number) =>
+        `El título de ${url} tiene más de ${max} caracteres.`,
+      placeholder: 'https://intranet.ejemplo.org/normativa.pdf Normativa interna',
     },
     edit: 'Editar',
     editing: (name: string) => `Editar «${name}»`,

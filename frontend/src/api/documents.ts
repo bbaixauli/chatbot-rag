@@ -112,9 +112,33 @@ export async function uploadDocument(
 /** Como mucho, direcciones que se pueden añadir de una vez (igual que el servidor). */
 export const MAX_URLS = 50
 
+/** Como mucho, caracteres del título de un documento (igual que el servidor). */
+export const MAX_TITLE_LENGTH = 255
+
+/** Dirección web y, si se indica, el título que tendrá el documento (#141). */
+export interface UrlEntry {
+  url: string
+  title: string | null
+}
+
+/**
+ * Direcciones del cuadro «Direcciones web», una por línea (#141). Lo que sigue a la dirección
+ * tras un espacio o un tabulador es el título: una dirección válida no lleva espacios, y así
+ * se pueden pegar dos columnas de una hoja de cálculo. Sin líneas vacías ni direcciones
+ * repetidas (vale el título de la primera vez que aparece).
+ */
+export function parseUrlLines(text: string): UrlEntry[] {
+  const entries = new Map<string, string | null>()
+  for (const line of text.split('\n')) {
+    const [url = '', ...rest] = line.trim().split(/\s+/)
+    if (url && !entries.has(url)) entries.set(url, rest.join(' ') || null)
+  }
+  return [...entries].map(([url, title]) => ({ url, title }))
+}
+
 /** Descarga y da de alta varias direcciones web: un resultado por dirección, en orden. */
 export const addUrls = (
-  urls: string[],
+  urls: UrlEntry[],
   { useFilename = false, categoryId = null, chatbot }: UploadOptions = {},
 ) =>
   apiRequest<UploadResult[]>(forChatbot('/admin/documents/urls', chatbot), {

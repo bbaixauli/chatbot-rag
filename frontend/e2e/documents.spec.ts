@@ -357,13 +357,21 @@ test('añade una página web por su dirección y la cita con un enlace a ella', 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/seguro-de-viaje`
   try {
     await openDocuments(page)
-    await page.getByRole('textbox', { name: 'Direcciones web (una por línea)' }).fill(url)
+    // Con el título en la misma línea, tras la dirección (#141).
+    await page
+      .getByRole('textbox', { name: 'Direcciones web (una por línea)' })
+      .fill(`${url} Seguro de viaje internacional`)
     await page.getByRole('button', { name: 'Añadir direcciones' }).click()
 
     const uploads = page.getByRole('region', { name: 'Subidas' })
-    await expect(uploads.getByRole('listitem').filter({ hasText: url })).toContainText('Subido')
+    await expect(
+      uploads.getByRole('listitem').filter({ hasText: `${url} · Seguro de viaje internacional` }),
+    ).toContainText('Subido')
     const row = page.getByRole('row', { name: /Seguro de viaje/ })
     await expect(row.getByText('Indexado')).toBeVisible()
+    await expect(
+      row.getByRole('button', { name: 'Cambiar el título: Seguro de viaje internacional' }),
+    ).toBeVisible()
     await expect(row).toContainText('Página web')
     await expect(row.getByRole('link', { name: `Abrir ${url} (en otra pestaña)` })).toHaveAttribute(
       'href',

@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app.api.admin_chatbots import AdminChatbotDep
@@ -100,12 +100,32 @@ class BulkOut(BaseModel):
     skipped: list[str] = []
 
 
-class UrlsIn(BaseModel):
-    """Direcciones web que se añaden como documentos (#78)."""
+MAX_TITLE_LENGTH = 255
 
-    urls: list[Annotated[str, Field(min_length=1, max_length=MAX_URL_LENGTH)]] = Field(
-        min_length=1, max_length=MAX_URLS
-    )
+UrlStr = Annotated[str, Field(min_length=1, max_length=MAX_URL_LENGTH)]
+
+
+class UrlIn(BaseModel):
+    """Dirección web con el título que tendrá el documento (#141)."""
+
+    url: UrlStr
+    # Sin título (o vacío), se toma el del documento o el nombre del fichero.
+    title: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str | None) -> str | None:
+        title = " ".join((value or "").split())
+        if len(title) > MAX_TITLE_LENGTH:
+            raise ValueError(f"El título no puede tener más de {MAX_TITLE_LENGTH} caracteres")
+        return title or None
+
+
+class UrlsIn(BaseModel):
+    """Direcciones web que se añaden como documentos (#78), cada una con su título opcional
+    (#141). Un título indicado tiene prioridad sobre `use_filename`."""
+
+    urls: list[UrlStr | UrlIn] = Field(min_length=1, max_length=MAX_URLS)
     use_filename: bool = False
     category_id: int | None = None
 
@@ -245,7 +265,7 @@ async def add_urls(
     await _check_category(service, body.category_id, chatbot.id)
     semaphore = asyncio.Semaphore(URL_CONCURRENCY)
 
-    async def add(url: str) -> UploadResultOut:
+    async def add(url: str, title: str | None) -> UploadResultOut:
         async with semaphore:
             try:
                 result = await service.add_url(
@@ -254,6 +274,7 @@ async def add_urls(
                     chatbot_id=chatbot.id,
                     use_filename=body.use_filename,
                     category_id=body.category_id,
+                    title=title,
                 )
             except UploadError as exc:
                 return UploadResultOut(filename=url, error=str(exc))
@@ -270,8 +291,14 @@ async def add_urls(
             duplicate=result.duplicate,
         )
 
-    urls = list(dict.fromkeys(url.strip() for url in body.urls if url.strip()))
-    return list(await asyncio.gather(*(add(url) for url in urls)))
+    # Sin repetidas: si una dirección aparece varias veces, vale el título de la primera.
+    titles: dict[str, str | None] = {}
+    for item in body.urls:
+        entry = item if isinstance(item, UrlIn) else UrlIn(url=item)
+        url = entry.url.strip()
+        if url and url not in titles:
+            titles[url] = entry.title
+    return list(await asyncio.gather(*(add(url, title) for url, title in titles.items())))
 
 
 @router.get("/stats", response_model=StatsOut)

@@ -10,7 +10,9 @@ import {
   getIndexStats,
   listCategories,
   listDocuments,
+  MAX_TITLE_LENGTH,
   MAX_URLS,
+  parseUrlLines,
   reindexChatbot,
   reindexDocument,
   reindexOutdated,
@@ -225,17 +227,25 @@ export function DocumentsPage() {
 
   async function onAddUrls(event: FormEvent) {
     event.preventDefault()
-    const urls = [...new Set(urlText.split('\n').map((line) => line.trim()))].filter(Boolean)
+    const urls = parseUrlLines(urlText)
     if (!urls.length) return
     if (urls.length > MAX_URLS) {
       setUrlError(t.documents.urls.tooMany(MAX_URLS))
       return
     }
+    const tooLong = urls.find(({ title }) => title && title.length > MAX_TITLE_LENGTH)
+    if (tooLong) {
+      setUrlError(t.documents.urls.titleTooLong(tooLong.url, MAX_TITLE_LENGTH))
+      return
+    }
     setUrlError(null)
     setAddingUrls(true)
-    const entries = urls.map((url) => ({ key: nextKey.current++, url }))
+    const entries = urls.map(({ url, title }) => ({
+      key: nextKey.current++,
+      name: title ? `${url} · ${title}` : url,
+    }))
     setUploads((list) => [
-      ...entries.map(({ key, url }) => ({ key, name: url, state: 'uploading' as const })),
+      ...entries.map(({ key, name }) => ({ key, name, state: 'uploading' as const })),
       ...list,
     ])
     try {
@@ -407,7 +417,7 @@ export function DocumentsPage() {
             value={urlText}
             onChange={(e) => setUrlText(e.target.value)}
             aria-describedby={`${optionsId}-urls-hint`}
-            placeholder="https://"
+            placeholder={t.documents.urls.placeholder}
             className="campo font-mono text-sm"
           />
           <p id={`${optionsId}-urls-hint`} className="text-xs text-texto-secundario">
