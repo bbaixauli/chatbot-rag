@@ -23,6 +23,7 @@ from app.services.archives import ArchiveError, MemberReader, members, open_arch
 from app.services.embeddings import EmbeddingError, Embeddings
 from app.services.ingestion.chunker import Chunk
 from app.services.ingestion.parsers import (
+    IMAGE_NEEDS_OCR,
     ParseError,
     kind_for_filename,
     no_text_message,
@@ -485,6 +486,8 @@ class DocumentService:
     ) -> UploadResult:
         """Guarda el contenido, detecta duplicados y programa la indexación. Sin `title`,
         se toma de los metadatos del fichero."""
+        if kind is DocumentKind.IMAGE and ocr_model(self._config.current) is None:
+            raise UploadError(IMAGE_NEEDS_OCR)
         uploads = self._settings.uploads_dir
         uploads.mkdir(parents=True, exist_ok=True)
         temp = uploads / f".subida-{uuid.uuid4()}"
@@ -1012,7 +1015,7 @@ class DocumentService:
         summarizer = summary_model(config)
         # Y el OCR (#142), en los PDF con páginas con poco texto.
         ocr = ocr_fingerprint(config)
-        pdf = DocumentKind.PDF.value
+        pdf, image = DocumentKind.PDF.value, DocumentKind.IMAGE.value
         changed = [
             # Indexado, pero falló la última reindexación: se busca en la versión anterior.
             Document.error.is_not(None),
@@ -1026,6 +1029,10 @@ class DocumentService:
                         preprocessing_signature(indexing, pdf, summarizer, ocr),
                     ),
                     (Document.kind == pdf, preprocessing_signature(indexing, pdf, summarizer)),
+                    (
+                        Document.kind == image,
+                        preprocessing_signature(indexing, image, summarizer, ocr),
+                    ),
                     else_=preprocessing_signature(indexing, None, summarizer),
                 )
             ),

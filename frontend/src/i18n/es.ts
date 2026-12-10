@@ -373,6 +373,31 @@ export const t = {
           summary_llm_model: 'En el mismo servidor que el chat. Vacío: el modelo del chat.',
         },
       },
+      ocr: {
+        title: 'OCR',
+        description:
+          'Reconocimiento del texto de los PDF escaneados y de las imágenes con un modelo con visión.',
+        fields: {
+          enabled: 'Reconocer el texto de las páginas escaneadas y de las imágenes',
+          model: 'Modelo con visión',
+          base_url: 'URL del servidor',
+          api_key: 'Clave de la API',
+          min_chars: 'Páginas con menos caracteres de texto que',
+          max_pages: 'Máximo de páginas por documento',
+          dpi: 'Resolución de las páginas (ppp)',
+        },
+        hints: {
+          enabled:
+            'Una llamada al modelo por página al indexarla; lo reconocido se guarda y no se vuelve a pedir al reindexar. Sin activarlo, no se pueden subir imágenes. Al activarlo, pulsa «Reindexar desactualizados» en Documentos.',
+          model: 'Debe admitir imágenes. Vacío: el modelo del chat.',
+          base_url: 'Compatible con OpenAI (vLLM, LiteLLM…). Vacío: la del chat.',
+          api_key: 'Vacía: la del chat.',
+          min_chars:
+            'Se reconocen las páginas de los PDF con menos texto: las escaneadas y las que solo tienen el sello de firma. 0: ninguna.',
+          max_pages: 'Un escaneado más largo se indexa con las primeras páginas reconocidas.',
+          dpi: 'Más resolución lee mejor la letra pequeña, pero la imagen ocupa más.',
+        },
+      },
       rag: {
         title: 'Recuperación',
         description: 'Cómo se buscan los fragmentos que se envían al modelo con cada pregunta.',
@@ -554,7 +579,7 @@ export const t = {
   documents: {
     title: 'Documentos',
     description:
-      'Ficheros que el asistente consulta para responder. Se admiten PDF, Markdown, HTML, Word, PowerPoint, Excel y sus equivalentes de OpenDocument (LibreOffice), sueltos o en un ZIP.',
+      'Ficheros que el asistente consulta para responder. Se admiten PDF, Markdown, HTML, Word, PowerPoint, Excel y sus equivalentes de OpenDocument (LibreOffice), sueltos o en un ZIP, y, con el OCR activado, imágenes (PNG, JPG, TIFF y WebP).',
     stats: (documents: number, chunks: number) =>
       `${documents} ${documents === 1 ? 'documento' : 'documentos'} · ${chunks} ${
         chunks === 1 ? 'fragmento indexado' : 'fragmentos indexados'
@@ -565,13 +590,16 @@ export const t = {
         ? '1 documento está desactualizado (se indexó con otro modelo de embeddings, otro troceado u otro título o categoría): pulsa «Reindexar desactualizados».'
         : `${n} documentos están desactualizados (se indexaron con otro modelo de embeddings, otro troceado u otro título o categoría): pulsa «Reindexar desactualizados».`,
     outdatedBadge: 'Desactualizado: hay que reindexarlo',
+    ocrRecognized: (n: number) =>
+      n === 1 ? 'Texto reconocido por OCR en 1 página' : `Texto reconocido por OCR en ${n} páginas`,
+    ocrError: (error: string) => `OCR incompleto: ${error}`,
     reindexOutdated: 'Reindexar desactualizados',
     reindexAll: 'Reindexar todo',
     confirmReindexAll:
       '¿Reindexar todos los documentos? Es necesario si ha cambiado el modelo de embeddings. ' +
       'Hasta que termine, el chat responderá sin ellos.',
     dropzone:
-      'Arrastra aquí ficheros PDF, Markdown, HTML, Word, PowerPoint, Excel u OpenDocument, o un ZIP con varios',
+      'Arrastra aquí ficheros PDF, Markdown, HTML, Word, PowerPoint, Excel, OpenDocument o imágenes, o un ZIP con varios',
     or: 'o',
     select: 'Seleccionar ficheros',
     uploads: 'Subidas',
@@ -617,6 +645,7 @@ export const t = {
       odp: 'Presentación OpenDocument',
       ods: 'Hoja de cálculo OpenDocument',
       web: 'Página web',
+      image: 'Imagen',
     },
     status: {
       pending: 'Pendiente',

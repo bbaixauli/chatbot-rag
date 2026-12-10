@@ -20,6 +20,7 @@ dependencies = [
     "odfpy>=1.4.1",
     "openai>=3.53.0",
     "openpyxl>=3.1",
+    "pillow>=11",
     "pydantic-settings>=2.16.3",
     "pymupdf>=2.1",
     "python-docx>=1.2.0",

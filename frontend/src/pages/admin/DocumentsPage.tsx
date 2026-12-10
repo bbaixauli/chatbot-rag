@@ -636,6 +636,16 @@ export function DocumentsPage() {
                         {d.outdated && (
                           <p className="mt-1 text-xs text-aviso">{t.documents.outdatedBadge}</p>
                         )}
+                        {!!d.ocr_recognized && (
+                          <p className="mt-1 text-xs text-texto-secundario">
+                            {t.documents.ocrRecognized(d.ocr_recognized)}
+                          </p>
+                        )}
+                        {d.ocr_error && d.status === 'ready' && (
+                          <p className="mt-1 text-xs text-aviso">
+                            {t.documents.ocrError(d.ocr_error)}
+                          </p>
+                        )}
                         {d.error && <p className="mt-1 text-xs text-error">{d.error}</p>}
                       </td>
                       <td className="px-3 py-2">{d.status === 'ready' ? d.chunk_count : '—'}</td>

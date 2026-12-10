@@ -453,6 +453,16 @@ _INLINE_TYPES: dict[str, str] = {
     # Contenido limpio de una página web (las referencias enlazan a la página).
     "web": "text/plain; charset=utf-8",
 }
+# Imágenes (#142), según su extensión: las que muestran los navegadores, en línea; los TIFF
+# se descargan.
+_IMAGE_TYPES: dict[str, tuple[str, bool]] = {
+    ".png": ("image/png", True),
+    ".jpg": ("image/jpeg", True),
+    ".jpeg": ("image/jpeg", True),
+    ".webp": ("image/webp", True),
+    ".tif": ("image/tiff", False),
+    ".tiff": ("image/tiff", False),
+}
 # Office y OpenDocument: el navegador no los muestra, se descargan.
 _DOWNLOAD_TYPES: dict[str, str] = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -517,11 +527,16 @@ async def document_file_response(service: DocumentService, document_id: str) -> 
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"}
     if document.kind == "html":
         headers["Content-Security-Policy"] = HTML_SANDBOX_CSP
-    inline = document.kind in _INLINE_TYPES
+    if document.kind == DocumentKind.IMAGE.value:
+        suffix = PurePosixPath(document.filename).suffix.lower()
+        media_type, inline = _IMAGE_TYPES.get(suffix, ("application/octet-stream", False))
+    else:
+        inline = document.kind in _INLINE_TYPES
+        media_type = _INLINE_TYPES.get(document.kind) or _DOWNLOAD_TYPES[document.kind]
     return FileResponse(
         path,
         filename=document.filename,
-        media_type=_INLINE_TYPES.get(document.kind) or _DOWNLOAD_TYPES[document.kind],
+        media_type=media_type,
         content_disposition_type="inline" if inline else "attachment",
         headers=headers,
     )

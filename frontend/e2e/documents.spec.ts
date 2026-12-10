@@ -455,3 +455,37 @@ test('cambia el título en línea y actúa sobre varios documentos a la vez (#13
   await categories.getByRole('button', { name: 'Eliminar la categoría «Lote»' }).click()
   await expect(categories).not.toContainText('Lote')
 })
+
+test('con el OCR activado indexa una imagen y el chat la cita (#142)', async ({
+  page,
+  request,
+}) => {
+  await apiLogin(request)
+  const ocr = (enabled: boolean) => request.put('/api/v1/admin/config/ocr', { data: { enabled } })
+  // Sin OCR, la imagen se rechaza.
+  await openDocuments(page)
+  await page.getByTestId('file-input').setInputFiles(fixture('cartel-ayudas.png'))
+  const uploads = page.getByRole('region', { name: 'Subidas' })
+  await expect(
+    uploads.getByRole('listitem').filter({ hasText: 'cartel-ayudas.png' }),
+  ).toContainText('Las imágenes solo se pueden indexar con el OCR activado')
+
+  expect((await ocr(true)).ok()).toBe(true)
+  try {
+    await page.reload()
+    await page.getByTestId('file-input').setInputFiles(fixture('cartel-ayudas.png'))
+    const image = row(page, 'cartel-ayudas\\.png')
+    await expect(image.getByText('Indexado')).toBeVisible()
+    await expect(image).toContainText('Imagen')
+    await expect(image).toContainText('Texto reconocido por OCR en 1 página')
+
+    // El modelo simulado «reconoce» un texto fijo sobre las ayudas al estudio.
+    await page.goto('/')
+    await ask(page, '¿Qué regula el escaneado de las ayudas al estudio?')
+    await expect(
+      answers(page).last().getByRole('link', { name: 'Abrir fuente: [1] cartel-ayudas.png' }),
+    ).toBeVisible()
+  } finally {
+    expect((await ocr(false)).ok()).toBe(true)
+  }
+})

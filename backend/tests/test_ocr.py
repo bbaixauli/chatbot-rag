@@ -1,14 +1,17 @@
 """OCR de las páginas escaneadas con un modelo con visión (#142)."""
 
+import io
 import json
 from pathlib import Path
 from typing import Any
 
+import httpx
 import httpx2
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 from openai import AsyncOpenAI
+from PIL import Image
 from pydantic import SecretStr
 
 from app.core.config import Settings
@@ -29,8 +32,10 @@ from app.services.ocr import (
     sample_page,
     sparse_pages,
 )
+from app.services.web import WebFetcher
 from tests.conftest import set_config
 from tests.factories import make_pdf
+from tests.web_server import Server
 
 URL = "/api/v1/admin/documents"
 LONG = (
@@ -377,3 +382,130 @@ async def test_connection_check(app: FastAPI, admin: AsyncClient) -> None:
     group = (await admin.get("/api/v1/admin/config")).json()["groups"]["ocr"]
     assert group["values"]["enabled"] is False
     assert group["values"]["min_chars"] == 100
+
+
+# --- Imágenes -----------------------------------------------------------------------------
+
+
+def image_bytes(fmt: str, frames: int = 1, size: tuple[int, int] = (400, 200)) -> bytes:
+    """Imagen de prueba con `frames` páginas (TIFF)."""
+    images = [Image.new("RGB", size, (255, 255, 255 - 40 * n)) for n in range(frames)]
+    output = io.BytesIO()
+    images[0].save(output, fmt, save_all=frames > 1, append_images=images[1:])
+    return output.getvalue()
+
+
+async def upload_file(app: FastAPI, admin: AsyncClient, name: str, data: bytes) -> dict[str, Any]:
+    response = await admin.post(URL, files=[("files", (name, data))])
+    assert response.status_code == 200, response.text
+    await app.state.tasks.drain()
+    [result] = response.json()
+    return dict(result)
+
+
+async def test_images_need_the_ocr(app: FastAPI, admin: AsyncClient) -> None:
+    result = await upload_file(app, admin, "cartel.png", image_bytes("PNG"))
+    assert result["error"] == (
+        "Las imágenes solo se pueden indexar con el OCR activado "
+        "(Administración → Configuración → OCR)"
+    )
+    assert result["document"] is None
+
+
+@pytest.mark.parametrize(
+    ("name", "fmt"), [("cartel.png", "PNG"), ("foto.JPG", "JPEG"), ("captura.webp", "WEBP")]
+)
+async def test_images_are_recognized(app: FastAPI, admin: AsyncClient, name: str, fmt: str) -> None:
+    model = Scripted()
+    use(app, model)
+    await set_config(app, "ocr", enabled=True)
+
+    result = await upload_file(app, admin, name, image_bytes(fmt))
+
+    document = await get(admin, result["document"]["id"])
+    assert document["status"] == "ready", document["error"]
+    assert (document["kind"], document["title"]) == ("image", name)
+    assert (document["ocr_pages"], document["ocr_recognized"]) == (1, 1)
+    [chunk] = await app.state.vector_store.document_chunks(document["id"])
+    assert chunk.text == "Texto escaneado de la convocatoria 1"
+    assert chunk.page is None  # una sola página: las citas no la indican
+    assert model.calls == 1
+
+
+async def test_tiff_pages_and_large_images(
+    app: FastAPI, admin: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sizes: list[tuple[int, int]] = []
+
+    class Measuring(Scripted):
+        async def transcribe(self, png: bytes) -> str:
+            sizes.append(Image.open(io.BytesIO(png)).size)
+            return await super().transcribe(png)
+
+    use(app, Measuring())
+    await set_config(app, "ocr", enabled=True)
+    result = await upload_file(
+        app, admin, "expediente.tiff", image_bytes("TIFF", frames=2, size=(3000, 1500))
+    )
+
+    chunks = await app.state.vector_store.document_chunks(result["document"]["id"])
+    assert sorted(c.page for c in chunks) == [1, 2]
+    assert sizes == [(2000, 1000)] * 2  # reducidas al lado mayor de 2000 px
+
+
+async def test_unreadable_images(app: FastAPI, admin: AsyncClient) -> None:
+    use(app, Scripted())
+    await set_config(app, "ocr", enabled=True)
+
+    result = await upload_file(app, admin, "rota.png", b"\x89PNG no es una imagen")
+
+    document = await get(admin, result["document"]["id"])
+    assert document["status"] == "error"
+    assert "No se puede leer la imagen" in document["error"]
+
+
+async def test_images_are_served_with_their_type(app: FastAPI, admin: AsyncClient) -> None:
+    use(app, Scripted())
+    await set_config(app, "ocr", enabled=True)
+    png = await upload_file(app, admin, "cartel.png", image_bytes("PNG"))
+    tiff = await upload_file(app, admin, "expediente.tif", image_bytes("TIFF"))
+
+    shown = await admin.get(f"/api/v1/documents/{png['document']['id']}/file")
+    assert shown.headers["content-type"] == "image/png"
+    assert shown.headers["content-disposition"].startswith("inline")
+    downloaded = await admin.get(f"/api/v1/documents/{tiff['document']['id']}/file")
+    assert downloaded.headers["content-type"] == "image/tiff"
+    assert downloaded.headers["content-disposition"].startswith("attachment")
+
+
+async def test_images_by_url(app: FastAPI, admin: AsyncClient) -> None:
+    server = Server()
+    app.state.documents.fetcher = WebFetcher(httpx.MockTransport(server.handle))
+    server.page("https://intranet/cartel", image_bytes("PNG"), "image/png")
+    server.page("https://intranet/plano.webp", image_bytes("WEBP"), "image/webp")
+    use(app, Scripted())
+
+    disabled = await admin.post(f"{URL}/urls", json={"urls": ["https://intranet/cartel"]})
+    assert "solo se pueden indexar con el OCR activado" in disabled.json()[0]["error"]
+
+    await set_config(app, "ocr", enabled=True)
+    response = await admin.post(
+        f"{URL}/urls", json={"urls": ["https://intranet/cartel", "https://intranet/plano.webp"]}
+    )
+    await app.state.tasks.drain()
+    names = [r["document"]["filename"] for r in response.json()]
+    assert names == ["cartel.png", "plano.webp"]
+
+
+async def test_disabling_the_ocr_leaves_images_outdated(app: FastAPI, admin: AsyncClient) -> None:
+    use(app, Scripted())
+    await set_config(app, "ocr", enabled=True)
+    result = await upload_file(app, admin, "cartel.png", image_bytes("PNG"))
+    document_id = result["document"]["id"]
+    assert not (await get(admin, document_id))["outdated"]
+
+    await set_config(app, "ocr", enabled=False)
+    assert (await get(admin, document_id))["outdated"]
+    document = await reindex(app, admin, document_id)
+    assert document["status"] == "error"
+    assert "solo se pueden indexar con el OCR activado" in document["error"]

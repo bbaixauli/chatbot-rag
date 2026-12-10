@@ -107,6 +107,8 @@ export type DocumentKind =
   | 'ods'
   /** Página web añadida por su dirección. */
   | 'web'
+  /** Imagen (PNG, JPG, TIFF o WebP), reconocida con OCR (#142). */
+  | 'image'
 
 /** Documento indexado, para elegir dónde buscar. */
 export interface IndexedDocument {

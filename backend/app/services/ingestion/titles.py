@@ -99,6 +99,8 @@ def extract_title(path: Path, kind: DocumentKind) -> str | None:
     """Título de los metadatos del fichero, o `None` si no tiene uno válido (o no se puede
     leer: el error, si lo hay, se verá al indexarlo)."""
     try:
+        if kind is DocumentKind.IMAGE:
+            return None  # sin metadatos de título: el nombre del fichero
         if kind is DocumentKind.PDF:
             raw = _pdf_title(path)
         elif kind in (DocumentKind.MARKDOWN, DocumentKind.WEB):

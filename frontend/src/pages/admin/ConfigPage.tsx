@@ -55,6 +55,7 @@ const auditEmail = (state: FormState) => state.values.notify_enabled === true
 const stripRepeatedLines = (state: FormState) => state.values.strip_repeated_lines === true
 const contextPrefix = (state: FormState) => state.values.context_prefix === true
 const webRefresh = (state: FormState) => state.values.refresh_enabled === true
+const ocrEnabled = (state: FormState) => state.values.enabled === true
 
 // Rangos: los mismos que valida el servidor (backend/app/core/runtime_config.py).
 const GROUPS: GroupSpec[] = [
@@ -136,6 +137,19 @@ const GROUPS: GroupSpec[] = [
         optional: true,
         visible: (state) => contextPrefix(state) && state.values.document_summary === true,
       },
+    ],
+  },
+  {
+    name: 'ocr',
+    testable: true,
+    fields: [
+      { name: 'enabled', kind: 'boolean' },
+      { name: 'model', kind: 'text', optional: true, visible: ocrEnabled },
+      { name: 'base_url', kind: 'url', optional: true, visible: ocrEnabled },
+      { name: 'api_key', kind: 'secret', visible: ocrEnabled },
+      { name: 'min_chars', kind: 'number', min: 0, max: 5000, integer: true, visible: ocrEnabled },
+      { name: 'max_pages', kind: 'number', min: 1, max: 2000, integer: true, visible: ocrEnabled },
+      { name: 'dpi', kind: 'number', min: 72, max: 300, integer: true, visible: ocrEnabled },
     ],
   },
   {
@@ -426,7 +440,7 @@ function GroupForm(props: {
   })
   const test = useMutation({
     mutationFn: (changes: ConfigChanges) =>
-      checkConnection(spec.name as 'llm' | 'embeddings' | 'users', changes),
+      checkConnection(spec.name as 'llm' | 'embeddings' | 'ocr' | 'users', changes),
   })
   const reindex = useMutation({
     mutationFn: reindexAll,

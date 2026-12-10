@@ -313,7 +313,8 @@ openssl s_client -connect intranet.ejemplo.org:443 </dev/null 2>/dev/null \
 Un PDF escaneado no tiene texto: sin OCR, no se puede indexar («El documento no contiene texto
 extraíble»), y de un PDF con algunas páginas escaneadas solo se indexan las demás. Con el
 **OCR** (*Configuración → OCR*, `CHATBOT_OCR_ENABLED`, **desactivado** por defecto), las
-páginas con poco texto las **transcribe un modelo con visión**:
+páginas con poco texto y las **imágenes** (PNG, JPG, TIFF de una o varias páginas y WebP; sin
+OCR no se pueden subir) las **transcribe un modelo con visión**:
 
 - **Qué páginas:** las que tienen menos caracteres de texto que el **umbral**
   (`CHATBOT_OCR_MIN_CHARS`, 100 por defecto). Así se reconocen también las escaneadas a las
@@ -329,6 +330,10 @@ páginas con poco texto las **transcribe un modelo con visión**:
   LiteLLM. **Probar conexión** envía una página de prueba y muestra lo que reconoce. En vLLM,
   un modelo con visión admite imágenes sin más opciones; si limita las imágenes por petición
   (`--limit-mm-per-prompt`), basta con 1.
+- **Imágenes:** se reconocen enteras; las de más de 2000 píxeles de lado se reducen antes de
+  enviarlas. Si una imagen tiene una sola página, sus citas no indican página. Al abrir la
+  referencia, el navegador muestra las PNG, JPG y WebP; las TIFF se descargan. Desactivar el
+  OCR deja las imágenes desactualizadas y, al reindexarlas, con error.
 - **Coste:** una llamada al modelo por página, que ocupa la GPU mientras se indexa (un
   escaneado de 100 páginas puede tardar varios minutos). Como mucho se reconocen
   `CHATBOT_OCR_MAX_PAGES` páginas por documento (200); el resto queda sin texto y
