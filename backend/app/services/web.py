@@ -59,6 +59,18 @@ _CONTENT_TYPES: dict[str, DocumentKind] = {
     "application/vnd.oasis.opendocument.text": DocumentKind.ODT,
     "application/vnd.oasis.opendocument.presentation": DocumentKind.ODP,
     "application/vnd.oasis.opendocument.spreadsheet": DocumentKind.ODS,
+    # Imágenes (#142): solo con el OCR activado.
+    "image/png": DocumentKind.IMAGE,
+    "image/jpeg": DocumentKind.IMAGE,
+    "image/tiff": DocumentKind.IMAGE,
+    "image/webp": DocumentKind.IMAGE,
+}
+# Extensión de las imágenes según su Content-Type.
+_IMAGE_EXTENSIONS = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/tiff": ".tif",
+    "image/webp": ".webp",
 }
 # Extensión con la que se nombra el documento según su tipo.
 _EXTENSIONS: dict[DocumentKind, str] = {
@@ -235,7 +247,8 @@ def document_kind(download: Download) -> DocumentKind:
     if kind is None:
         raise WebError(
             f"Tipo de documento no admitido ({content_type or 'sin tipo'}): se aceptan páginas "
-            "web, PDF, Markdown, Word, PowerPoint, Excel y OpenDocument"
+            "web, PDF, Markdown, Word, PowerPoint, Excel, OpenDocument e imágenes (PNG, JPG, "
+            "TIFF y WebP)"
         )
     return kind
 
@@ -243,8 +256,15 @@ def document_kind(download: Download) -> DocumentKind:
 def document_name(download: Download, kind: DocumentKind) -> str:
     """Nombre del documento: el último tramo de la dirección, con la extensión de su tipo."""
     name = _url_name(download.url)
+    suffix = PurePosixPath(name).suffix.lower()
+    if kind is DocumentKind.IMAGE:
+        # La extensión indica el formato: se conserva si es la de una imagen admitida.
+        if kind_for_filename(name) is DocumentKind.IMAGE:
+            return name
+        content_type = download.content_type.split(";")[0].strip().lower()
+        return f"{name}{_IMAGE_EXTENSIONS.get(content_type, '.png')}"
     extension = _EXTENSIONS[kind]
-    if PurePosixPath(name).suffix.lower() not in {extension, ".htm"}:
+    if suffix not in {extension, ".htm"}:
         name = f"{name}{extension}"
     return name
 

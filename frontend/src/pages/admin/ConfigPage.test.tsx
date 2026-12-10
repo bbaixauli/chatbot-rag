@@ -75,6 +75,15 @@ function appConfig(): AppConfig {
           ],
         },
       ),
+      ocr: group({
+        enabled: false,
+        model: null,
+        base_url: null,
+        api_key: { configured: false, unreadable: false },
+        min_chars: 100,
+        max_pages: 200,
+        dpi: 150,
+      }),
       rag: group(
         {
           enabled: true,
@@ -492,6 +501,47 @@ describe('ConfigPage', () => {
     expect(await embeddings.findByText('Vectores de 1024 dimensiones')).toHaveClass('text-exito')
     const indexing = await section('Indexación')
     expect(indexing.queryByRole('button', { name: 'Probar conexión' })).toBeNull()
+  })
+
+  it('activa el OCR, prueba el modelo y guarda (#142)', async () => {
+    const tested: ConfigChanges[] = []
+    const { sent } = configApi({
+      'POST /admin/config/ocr/test': (init) => {
+        tested.push(JSON.parse(init!.body as string) as ConfigChanges)
+        return jsonResponse({
+          ok: true,
+          detail: 'El modelo «qwen-vl» reconoce en la página de prueba: «Prueba de OCR»',
+        })
+      },
+    })
+    renderApp('/admin/config')
+    const ocr = await section('OCR')
+
+    // Sin activar, solo se ve la casilla.
+    const enabled = ocr.getByLabelText(
+      'Reconocer el texto de las páginas escaneadas y de las imágenes',
+    )
+    expect(enabled).not.toBeChecked()
+    expect(ocr.queryByLabelText('Modelo con visión')).toBeNull()
+    await userEvent.click(enabled)
+    expect(ocr.getByLabelText('Modelo con visión')).toHaveAccessibleDescription(
+      'Debe admitir imágenes. Vacío: el modelo del chat.',
+    )
+    expect(ocr.getByLabelText('Páginas con menos caracteres de texto que')).toHaveValue(100)
+    await userEvent.type(ocr.getByLabelText('Modelo con visión'), 'qwen-vl')
+    await userEvent.clear(ocr.getByLabelText('Resolución de las páginas (ppp)'))
+    await userEvent.type(ocr.getByLabelText('Resolución de las páginas (ppp)'), '200')
+
+    await userEvent.click(ocr.getByRole('button', { name: 'Probar conexión' }))
+    expect(await ocr.findByText(/reconoce en la página de prueba/)).toHaveClass('text-exito')
+    expect(tested[0]).toMatchObject({ enabled: true, model: 'qwen-vl', dpi: 200 })
+
+    await userEvent.click(ocr.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({
+      group: 'ocr',
+      body: { enabled: true, model: 'qwen-vl', dpi: 200 },
+    })
   })
 
   it('avisa si un secreto guardado no se puede descifrar', async () => {

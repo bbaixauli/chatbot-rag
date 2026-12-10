@@ -140,6 +140,8 @@ class DocumentKind(StrEnum):
     # Página web añadida por su dirección (#78): se guarda su contenido principal, ya limpio,
     # como Markdown.
     WEB = "web"
+    # Imagen (PNG, JPG, TIFF o WebP): su texto lo reconoce el OCR (#142).
+    IMAGE = "image"
 
 
 class Category(Base):

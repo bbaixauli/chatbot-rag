@@ -33,6 +33,11 @@ export interface DocumentItem {
   /** Resumen generado por el modelo (#64) y, si falló la última vez, el motivo. */
   summary?: string | null
   summary_error?: string | null
+  /** OCR (#142): páginas con poco texto al indexarlo, cuántas se reconocieron y, si falló o
+   * faltan páginas, el motivo. */
+  ocr_pages?: number | null
+  ocr_recognized?: number
+  ocr_error?: string | null
   /** Indexado con otro modelo, troceado, preprocesado, título o categoría. */
   outdated: boolean
 }
@@ -85,6 +90,13 @@ export const ACCEPTED_EXTENSIONS = [
   '.odt',
   '.odp',
   '.ods',
+  // Imágenes (#142): solo con el OCR activado.
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.tif',
+  '.tiff',
+  '.webp',
   '.zip',
 ]
 

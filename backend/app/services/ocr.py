@@ -1,11 +1,12 @@
-"""OCR de las páginas escaneadas con un modelo con visión (#142).
+"""OCR de las páginas escaneadas y de las imágenes con un modelo con visión (#142).
 
 Con `ocr.enabled`, al indexar un PDF se buscan las páginas con poco texto (menos de
 `ocr.min_chars` caracteres: escaneadas, o con solo el sello de firma electrónica añadido como
 texto). Cada una se convierte en imagen y la transcribe el modelo, por la API de chat compatible
 con OpenAI (la imagen va en el mensaje, en base64), como admiten vLLM y LiteLLM. El texto
 reconocido sustituye al de la página y se trocea e indexa como el resto, así que las citas
-siguen indicando la página.
+siguen indicando la página. Las imágenes (PNG, JPG, TIFF de una o varias páginas y WebP) se
+reconocen enteras; si tienen una sola página, sus citas no indican página.
 
 Lo reconocido se guarda en el documento (página → texto) con una clave que depende del
 contenido, el modelo, el prompt y la resolución: al reindexarlo sin cambios no se vuelve a
@@ -17,6 +18,7 @@ desactualizados» lo reintenta.
 import asyncio
 import base64
 import hashlib
+import io
 import logging
 import re
 from collections.abc import Sequence
@@ -27,6 +29,7 @@ from typing import Protocol
 import openai
 import pymupdf
 from openai import AsyncOpenAI
+from PIL import Image
 
 from app.core.runtime_config import RuntimeConfig
 from app.core.tls import certificate_error
@@ -44,6 +47,9 @@ OCR_MAX_TOKENS = 4096
 OCR_CONCURRENCY = 2
 # Respuesta acordada para una página sin texto.
 NO_TEXT = "[sin texto]"
+# Las imágenes más grandes se reducen (lado mayor, en píxeles): bastan para leerlas y no
+# disparan el coste del modelo (los tokens de una imagen crecen con su tamaño).
+MAX_IMAGE_SIDE = 2000
 
 OCR_PROMPT = f"""\
 Transcribe todo el texto de la imagen, que es una página de un documento, tal como aparece y \
@@ -84,8 +90,19 @@ def ocr_key(sha256: str, model: str, dpi: int) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def image_frames(path: Path) -> int:
+    """Páginas de una imagen (un TIFF puede tener varias). `OcrError` si no se puede leer."""
+    try:
+        with Image.open(path) as image:
+            return int(getattr(image, "n_frames", 1))
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise OcrError(f"No se puede leer la imagen: {exc}") from exc
+
+
 def sparse_pages(path: Path, kind: DocumentKind, min_chars: int) -> list[int]:
-    """Páginas (desde 1) con menos de `min_chars` caracteres de texto."""
+    """Páginas (desde 1) con menos de `min_chars` caracteres de texto: en una imagen, todas."""
+    if kind is DocumentKind.IMAGE:
+        return list(range(1, image_frames(path) + 1))
     if kind is not DocumentKind.PDF:
         return []
     with pymupdf.open(path) as pdf:  # type: ignore[no-untyped-call]
@@ -96,8 +113,24 @@ def sparse_pages(path: Path, kind: DocumentKind, min_chars: int) -> list[int]:
         ]
 
 
-def render_page(path: Path, page: int, dpi: int) -> bytes:
+def render_image(path: Path, page: int) -> bytes:
+    """Una página (desde 1) de una imagen en PNG, reducida a `MAX_IMAGE_SIDE` si es mayor."""
+    try:
+        with Image.open(path) as image:
+            image.seek(page - 1)
+            frame = image.convert("RGB")
+            frame.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+            output = io.BytesIO()
+            frame.save(output, "PNG")
+            return output.getvalue()
+    except (OSError, EOFError, Image.DecompressionBombError) as exc:
+        raise OcrError(f"No se puede leer la página {page} de la imagen: {exc}") from exc
+
+
+def render_page(path: Path, page: int, dpi: int, kind: DocumentKind = DocumentKind.PDF) -> bytes:
     """Imagen PNG de una página (desde 1)."""
+    if kind is DocumentKind.IMAGE:
+        return render_image(path, page)
     with pymupdf.open(path) as pdf:  # type: ignore[no-untyped-call]
         pixmap = pdf[page - 1].get_pixmap(dpi=dpi)
         png: bytes = pixmap.tobytes("png")
@@ -241,7 +274,12 @@ async def apply_ocr(
     `cached` es lo reconocido la vez anterior con la misma clave (`ocr_key`): esas páginas
     no se vuelven a enviar. Sin el OCR activado, solo se cuentan las páginas candidatas."""
     ocr = config.ocr
-    candidates = await asyncio.to_thread(sparse_pages, path, kind, ocr.min_chars)
+    if kind is DocumentKind.IMAGE and ocr_model(config) is None:
+        return OcrResult(list(sections))
+    try:
+        candidates = await asyncio.to_thread(sparse_pages, path, kind, ocr.min_chars)
+    except OcrError as exc:
+        return OcrResult(list(sections), error=str(exc))
     result = OcrResult(list(sections), candidates=len(candidates))
     if not candidates or ocr_model(config) is None:
         return result
@@ -253,7 +291,7 @@ async def apply_ocr(
     async def recognize(page: int) -> None:
         async with semaphore:
             try:
-                png = await asyncio.to_thread(render_page, path, page, ocr.dpi)
+                png = await asyncio.to_thread(render_page, path, page, ocr.dpi, kind)
                 texts[str(page)] = clean_transcription(await transcriber.transcribe(png))
             except OcrError as exc:
                 failed[page] = str(exc)
@@ -263,6 +301,9 @@ async def apply_ocr(
     result.sections = with_recognized_text(
         sections, {p: texts[p] for p in map(str, pages) if p in texts}
     )
+    if kind is DocumentKind.IMAGE and len(candidates) == 1:
+        # Una imagen de una sola página: sus citas no indican página.
+        result.sections = [Section(text=s.text, heading=s.heading) for s in result.sections]
     result.texts = {p: texts[p] for p in sorted(texts, key=int)}
     result.applied = not failed
     problems = []

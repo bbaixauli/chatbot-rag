@@ -410,6 +410,39 @@ describe('DocumentsPage', () => {
     expect(screen.queryByRole('group', { name: /seleccionados/ })).toBeNull()
   })
 
+  it('indica las páginas reconocidas por OCR y si quedaron incompletas (#142)', async () => {
+    documentsApi([
+      doc('1', 'escaneado.pdf', { kind: 'pdf', ocr_pages: 3, ocr_recognized: 3 }),
+      doc('2', 'cartel.png', { kind: 'image', ocr_pages: 1, ocr_recognized: 1 }),
+      doc('3', 'mixto.pdf', {
+        kind: 'pdf',
+        ocr_pages: 2,
+        ocr_recognized: 1,
+        ocr_error: 'No se pudo reconocer el texto de 1 página (pág. 4)',
+        outdated: true,
+      }),
+      doc('4', 'normal.pdf', { kind: 'pdf', ocr_pages: 0, ocr_recognized: 0 }),
+    ])
+    renderApp('/admin/documents')
+
+    const scanned = await screen.findByRole('row', { name: /escaneado\.pdf/ })
+    expect(scanned).toHaveTextContent('Texto reconocido por OCR en 3 páginas')
+    const image = screen.getByRole('row', { name: /cartel\.png/ })
+    expect(image).toHaveTextContent('Imagen')
+    expect(image).toHaveTextContent('Texto reconocido por OCR en 1 página')
+    const mixed = screen.getByRole('row', { name: /mixto\.pdf/ })
+    expect(mixed).toHaveTextContent(
+      'OCR incompleto: No se pudo reconocer el texto de 1 página (pág. 4)',
+    )
+    expect(mixed).toHaveTextContent('Desactualizado')
+    expect(screen.getByRole('row', { name: /normal\.pdf/ })).not.toHaveTextContent('OCR')
+    // Se pueden elegir imágenes al subir.
+    expect(screen.getByTestId('file-input')).toHaveAttribute(
+      'accept',
+      expect.stringContaining('.png'),
+    )
+  })
+
   it('muestra el resumen generado o por qué no se pudo generar (#64)', async () => {
     documentsApi([
       doc('1', 'a.md', { summary: 'Norma sobre el acceso a los sistemas.' }),

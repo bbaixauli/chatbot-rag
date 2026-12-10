@@ -348,7 +348,7 @@ async def test_reindexing_does_not_download_again(
 async def test_download_errors_are_explained(admin: AsyncClient, server: Server) -> None:
     server.routes["https://intranet/caido"] = lambda _: httpx.Response(503)
     server.routes["https://intranet/foto"] = lambda _: httpx.Response(
-        200, content=b"\x89PNG", headers={"content-type": "image/png"}
+        200, content=b"GIF89a", headers={"content-type": "image/gif"}
     )
 
     def refuse(request: httpx.Request) -> httpx.Response:
@@ -368,8 +368,8 @@ async def test_download_errors_are_explained(admin: AsyncClient, server: Server)
     assert errors(results) == [
         "No encontrado (404)",
         "El servidor respondió 503",
-        "Tipo de documento no admitido (image/png): se aceptan páginas web, PDF, Markdown, "
-        "Word, PowerPoint, Excel y OpenDocument",
+        "Tipo de documento no admitido (image/gif): se aceptan páginas web, PDF, Markdown, "
+        "Word, PowerPoint, Excel, OpenDocument e imágenes (PNG, JPG, TIFF y WebP)",
         "No se pudo conectar con el servidor: conexión rechazada",
         "Solo se admiten direcciones http:// o https://",
     ]

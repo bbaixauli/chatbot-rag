@@ -1,8 +1,8 @@
 # Chatbot RAG
 
 Chat conectado a un modelo de IA compatible con la API de OpenAI, con RAG sobre documentos
-(PDF, Markdown, HTML, Word, PowerPoint, Excel y OpenDocument) y referencias a los ficheros de
-origen. Incluye una zona de
+(PDF, Markdown, HTML, Word, PowerPoint, Excel, OpenDocument y, con OCR, PDF escaneados e
+imágenes) y referencias a los ficheros de origen. Incluye una zona de
 administración para definir el prompt de sistema, el mensaje inicial del chat y gestionar los
 documentos.
 
@@ -163,12 +163,22 @@ En *Administración → Mensaje inicial* se puede definir:
 | Word / texto de OpenDocument | `.docx`, `.odt` | apartado (estilos de encabezado) |
 | PowerPoint / presentación de OpenDocument | `.pptx`, `.odp` | diapositiva (con sus notas; las ocultas no se indexan) |
 | Excel / hoja de cálculo de OpenDocument | `.xlsx`, `.ods` | hoja (las ocultas no se indexan) |
+| Imagen (con el OCR activado) | `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.webp` | página, si tiene varias (TIFF) |
 
 En las hojas de cálculo, la primera fila con datos se toma como cabecera y cada fila se indexa
 como «Cabecera: valor; …», para que se entienda sin el resto de la tabla. Los formatos
 antiguos (`.doc`, `.xls`, `.ppt`) y los documentos protegidos con contraseña no se admiten:
 hay que guardarlos como `.docx`, `.xlsx` o `.pptx` sin contraseña. Los originales de Office y
 OpenDocument se descargan al abrir la referencia (el navegador no los muestra).
+
+**OCR.** Las páginas escaneadas de los PDF (sin texto, o con muy poco, como el sello de firma)
+y las imágenes no tienen texto que indexar. Con el **OCR** activado (*Configuración → OCR*,
+desactivado por defecto) las transcribe un **modelo con visión**: el del chat, si la tiene, u
+otro compatible con la API de OpenAI (p. ej. un vLLM). Lo reconocido se indexa como el resto
+(las citas indican la página) y se guarda, así que reindexar no vuelve a llamar al modelo.
+*Documentos* indica en cuántas páginas se ha reconocido el texto. Sin OCR, las imágenes no se
+pueden subir. Detalles, coste y qué hacer al activarlo: [OCR de los PDF
+escaneados](docs/despliegue.md#ocr-de-los-pdf-escaneados).
 
 También se puede subir un **ZIP** con varios documentos: cada fichero admitido se da de alta
 por separado (con la categoría y la opción de título elegidas para la subida) y se muestra el

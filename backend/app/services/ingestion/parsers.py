@@ -25,7 +25,18 @@ EXTENSIONS: dict[str, DocumentKind] = {
     ".odt": DocumentKind.ODT,
     ".odp": DocumentKind.ODP,
     ".ods": DocumentKind.ODS,
+    # Imágenes (#142): solo con el OCR activado.
+    ".png": DocumentKind.IMAGE,
+    ".jpg": DocumentKind.IMAGE,
+    ".jpeg": DocumentKind.IMAGE,
+    ".tif": DocumentKind.IMAGE,
+    ".tiff": DocumentKind.IMAGE,
+    ".webp": DocumentKind.IMAGE,
 }
+
+IMAGE_NEEDS_OCR = (
+    "Las imágenes solo se pueden indexar con el OCR activado (Administración → Configuración → OCR)"
+)
 
 # Elementos HTML que no aportan contenido (navegación, scripts, formularios…).
 _HTML_NOISE = ["script", "style", "noscript", "nav", "footer", "header", "aside", "form", "iframe"]
@@ -53,6 +64,8 @@ def kind_for_filename(filename: str) -> DocumentKind | None:
 
 def no_text_message(kind: DocumentKind) -> str:
     """Motivo del error de un documento sin texto."""
+    if kind is DocumentKind.IMAGE:
+        return IMAGE_NEEDS_OCR
     message = "El documento no contiene texto extraíble"
     if kind is DocumentKind.PDF:
         message += " (¿es un PDF escaneado? Activa el OCR en Administración → Configuración → OCR)"
@@ -65,6 +78,9 @@ def parse_document(path: Path, kind: DocumentKind, *, allow_empty: bool = False)
     try:
         if kind is DocumentKind.PDF:
             sections = parse_pdf(path)
+        elif kind is DocumentKind.IMAGE:
+            # Sin texto propio: lo reconoce el OCR (#142).
+            sections = []
         elif kind in (DocumentKind.MARKDOWN, DocumentKind.WEB):
             # Las páginas web se guardan ya limpias, como Markdown (#78).
             sections = parse_markdown(read_text(path))
