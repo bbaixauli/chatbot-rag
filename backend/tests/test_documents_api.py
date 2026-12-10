@@ -347,10 +347,17 @@ async def test_bulk_category_reindex_and_delete(app: FastAPI, admin: AsyncClient
     assert cleared.json()["affected"] == 1
     assert (await admin.get(f"{URL}/{a}")).json()["category_id"] is None
 
-    # Reindexar: los que ya están pendientes se omiten.
-    assert (await admin.post(f"{URL}/{c}/reindex")).status_code == 202
+    # Reindexar: los que ya se están indexando se omiten. Se marca en la base de datos: en los
+    # tests las tareas se ejecutan enseguida y una reindexación pedida antes ya habría
+    # terminado (o no, según la base de datos).
+    async with app.state.sessionmaker() as session:
+        (await session.get(Document, c)).status = DocumentStatus.PROCESSING.value
+        await session.commit()
     reindexed = await _bulk(admin, ids=[a, b, c], action="reindex")
     assert reindexed.json() == {"affected": 2, "skipped": [c]}
+    await drain(app)
+    assert (await admin.get(f"{URL}/{c}")).json()["status"] == "processing"
+    assert (await admin.post(f"{URL}/{c}/reindex")).status_code == 202
     await drain(app)
     assert {(await admin.get(f"{URL}/{i}")).json()["status"] for i in (a, b, c)} == {"ready"}
     assert not any(d["outdated"] for d in (await admin.get(URL)).json())
