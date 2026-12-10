@@ -46,6 +46,7 @@ from app.services.ingestion.preprocess import (
 )
 from app.services.ingestion.titles import extract_title
 from app.services.llm import ChatMessage, LLMClient, build_llm_client
+from app.services.ocr import indexed_ocr_text, with_recognized_text
 from app.services.rag import rank_hits
 from app.services.runtime_config import load_runtime_config
 from app.services.summaries import indexed_summary
@@ -107,6 +108,9 @@ class SourceDocument:
     category: str | None = None
     # Resumen con el que se indexó en la aplicación (#64); con una carpeta no se generan.
     summary: str | None = None
+    # Texto reconocido por OCR con el que se indexó (#142): página → texto. Con una carpeta,
+    # no se reconoce (los PDF escaneados se omiten).
+    ocr_text: dict[str, str] = field(default_factory=dict)
 
 
 def documents_from_folder(folder: Path) -> list[SourceDocument]:
@@ -150,6 +154,7 @@ async def documents_from_app(
                             row.title,
                             category,
                             indexed_summary(row),
+                            indexed_ocr_text(row),
                         )
                     )
             return documents
@@ -312,7 +317,10 @@ async def _build_index(
     started = time.monotonic()
     for number, document in enumerate(documents, start=1):
         try:
-            sections = await asyncio.to_thread(parse_document, document.path, document.kind)
+            sections = await asyncio.to_thread(
+                parse_document, document.path, document.kind, allow_empty=bool(document.ocr_text)
+            )
+            sections = with_recognized_text(sections, document.ocr_text)
         except ParseError as exc:
             skipped[document.filename] = str(exc)
             progress(f"{label} documento {number}/{len(documents)}: omitido {document.filename}")

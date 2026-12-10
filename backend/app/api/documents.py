@@ -66,6 +66,11 @@ class DocumentOut(BaseModel):
     # Resumen generado por el modelo (#64) y, si falló la última vez, el motivo.
     summary: str | None = None
     summary_error: str | None = None
+    # OCR (#142): páginas con poco texto encontradas al indexarlo, cuántas se han reconocido
+    # y, si falló o faltan páginas, el motivo.
+    ocr_pages: int | None = None
+    ocr_recognized: int = 0
+    ocr_error: str | None = None
     # Indexado con otro modelo, troceado, preprocesado, título o categoría: hay que
     # reindexarlo.
     outdated: bool = False

@@ -175,6 +175,19 @@ class Settings(BaseSettings):
     indexing_document_summary: bool = False
     indexing_summary_llm_model: str | None = None
 
+    # --- Valores iniciales: OCR (#142). Las páginas de los PDF con poco texto (escaneadas)
+    # las transcribe un modelo con visión. Desactivado por defecto: una llamada al modelo por
+    # página. Sin modelo, URL ni clave propios, los del chat.
+    ocr_enabled: bool = False
+    ocr_model: str | None = None
+    ocr_base_url: str | None = None
+    ocr_api_key: SecretStr | None = None
+    # Páginas con menos caracteres de texto que estos (p. ej. solo el sello de firma).
+    ocr_min_chars: int = Field(default=100, ge=0, le=5000)
+    ocr_max_pages: int = Field(default=200, ge=1, le=2000)
+    # Resolución (puntos por pulgada) de la imagen de cada página que se envía al modelo.
+    ocr_dpi: int = Field(default=150, ge=72, le=300)
+
     # --- Valores iniciales: documentos web (#78). Tiempo máximo de cada descarga y
     # dominios de los que se pueden añadir documentos (separados por comas; cada uno admite
     # también sus subdominios). Vacío: cualquiera.

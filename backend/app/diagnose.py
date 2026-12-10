@@ -52,6 +52,7 @@ from app.services.ingestion.preprocess import (
     preprocessing_signature,
 )
 from app.services.llm import ChatMessage
+from app.services.ocr import indexed_ocr_text, ocr_fingerprint, with_recognized_text
 from app.services.prompt_budget import CHARS_PER_TOKEN
 from app.services.prompts import PromptRepository
 from app.services.rag import (
@@ -291,7 +292,12 @@ async def diagnose_document(
             f"Indexado con «{document.embedding_model}» pero el modelo configurado es "
             f"«{embeddings.model_name}»: hay que reindexarlo"
         )
-    signature = preprocessing_signature(config.indexing, document.kind, summary_model(config))
+    signature = preprocessing_signature(
+        config.indexing,
+        document.kind,
+        summary_model(config),
+        ocr_fingerprint(config) if document.ocr_pages else None,
+    )
     if document.status == DocumentStatus.READY.value and document.preprocessing != signature:
         report.problems.append(
             f"Indexado con otro preprocesado del texto ({document.preprocessing or 'anterior'}; "
@@ -299,6 +305,8 @@ async def diagnose_document(
         )
     if document.summary_error:
         report.notes.append(f"No se pudo generar su resumen (#64): {document.summary_error}")
+    if document.ocr_error:
+        report.notes.append(f"OCR incompleto (#142): {document.ocr_error}")
 
     stored = await store.document_chunks(document.id)
     report.stored_chunks = len(stored)
@@ -317,8 +325,13 @@ async def diagnose_document(
     if not path.exists():
         report.problems.append(f"No se encuentra el fichero original ({path})")
     else:
+        # Con el texto reconocido por OCR con el que se indexó (no se vuelve a pedir).
+        recognized = indexed_ocr_text(document)
         try:
-            sections = await asyncio.to_thread(parse_document, path, DocumentKind(document.kind))
+            sections = await asyncio.to_thread(
+                parse_document, path, DocumentKind(document.kind), allow_empty=bool(recognized)
+            )
+            sections = with_recognized_text(sections, recognized)
         except ParseError as exc:
             report.problems.append(f"No se puede leer el original: {exc}")
         else:

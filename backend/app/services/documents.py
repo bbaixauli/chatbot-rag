@@ -5,7 +5,7 @@ import hashlib
 import logging
 import uuid
 import zipfile
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -22,13 +22,28 @@ from app.db.models import Category, Document, DocumentKind, DocumentStatus, utcn
 from app.services.archives import ArchiveError, MemberReader, members, open_archive
 from app.services.embeddings import EmbeddingError, Embeddings
 from app.services.ingestion.chunker import Chunk
-from app.services.ingestion.parsers import ParseError, kind_for_filename, parse_document
+from app.services.ingestion.parsers import (
+    ParseError,
+    kind_for_filename,
+    no_text_message,
+    parse_document,
+)
 from app.services.ingestion.preprocess import (
     build_chunks,
     document_embedding_texts,
     preprocessing_signature,
 )
 from app.services.ingestion.titles import extract_title
+from app.services.ocr import (
+    FakeTranscriber,
+    OcrResult,
+    Transcriber,
+    apply_ocr,
+    build_transcriber,
+    ocr_fingerprint,
+    ocr_key,
+    ocr_model,
+)
 from app.services.passages import join_chunks
 from app.services.summaries import SummaryError, generate_summary, summary_key, summary_model
 from app.services.tasks import INDEX_DOCUMENT, REFRESH_DOCUMENT, TaskRunner
@@ -177,8 +192,11 @@ class DocumentService:
         tasks: TaskRunner,
         config: ConfigSource,
         fetcher: WebFetcher | None = None,
+        transcriber: Callable[[RuntimeConfig], Transcriber] = build_transcriber,
     ) -> None:
         self._sessionmaker = sessionmaker
+        # Modelo del OCR (#142) según la configuración vigente; se puede sustituir (tests).
+        self.transcriber = transcriber
         # Descargas por dirección web; se puede sustituir (tests).
         self.fetcher = fetcher or WebFetcher()
         self._settings = settings
@@ -668,6 +686,7 @@ class DocumentService:
                 document.summary,
                 document.summary_key,
             )
+            stored_ocr, stored_ocr_key = document.ocr_text, document.ocr_key
             category = (
                 await session.scalar(
                     select(Category.name).where(Category.id == document.category_id)
@@ -686,9 +705,25 @@ class DocumentService:
         summarizer = summary_model(config)
         summary = summary_error = None
         key = summary_key(sha256, summarizer) if summarizer else None
+        # OCR de las páginas con poco texto (#142): lo reconocido antes si sigue valiendo.
+        recognizer = ocr_model(config)
+        okey = ocr_key(sha256, recognizer, config.ocr.dpi) if recognizer else None
+        ocr: OcrResult | None = None
         try:
-            sections = await asyncio.to_thread(parse_document, path, kind)
-            chunks = build_chunks(sections, indexing, kind)
+            sections = await asyncio.to_thread(parse_document, path, kind, allow_empty=True)
+            ocr = await apply_ocr(
+                config,
+                path,
+                kind,
+                sections,
+                self.transcriber(config) if recognizer else FakeTranscriber(),
+                stored_ocr if stored_ocr_key == okey else None,
+            )
+            if not ocr.sections:
+                raise ParseError(
+                    f"{no_text_message(kind)}. {ocr.error}" if ocr.error else no_text_message(kind)
+                )
+            chunks = build_chunks(ocr.sections, indexing, kind)
             if summarizer:
                 summary, summary_error = await self._summary(
                     config, title, filename, chunks, stored_summary if stored_key == key else None
@@ -722,7 +757,10 @@ class DocumentService:
                 "chunk_size_chars": indexing.chunk_size_chars,
                 "chunk_overlap_chars": indexing.chunk_overlap_chars,
                 "preprocessing": preprocessing_signature(
-                    indexing, kind, summarizer if summary else None
+                    indexing,
+                    kind,
+                    summarizer if summary else None,
+                    ocr_fingerprint(config) if ocr and ocr.applied else None,
                 ),
                 "indexed_title": title,
                 "indexed_category": category,
@@ -749,6 +787,12 @@ class DocumentService:
             }
             if await self._is_current(document_id, claim):
                 await self._remove_chunks(store, document_id)
+        if ocr is not None:
+            # Páginas candidatas y fallo del OCR, también si el documento no se ha podido
+            # indexar; lo reconocido se guarda aunque falten páginas, para no repetirlo.
+            values |= {"ocr_pages": ocr.candidates, "ocr_error": ocr.error}
+            if ocr.texts:
+                values |= {"ocr_text": ocr.texts, "ocr_key": okey}
         async with self._sessionmaker() as session:
             # Solo si sigue siendo el último trabajo: en una sola sentencia, para no pisar una
             # petición hecha entre la comprobación y el guardado.
@@ -964,7 +1008,11 @@ class DocumentService:
         cuentan si van en el texto de los vectores.
         """
         # Con el resumen activado (#64), su modelo y prompt también cuentan.
-        summarizer = summary_model(self._config.current.replace_group("indexing", indexing))
+        config = self._config.current.replace_group("indexing", indexing)
+        summarizer = summary_model(config)
+        # Y el OCR (#142), en los PDF con páginas con poco texto.
+        ocr = ocr_fingerprint(config)
+        pdf = DocumentKind.PDF.value
         changed = [
             # Indexado, pero falló la última reindexación: se busca en la versión anterior.
             Document.error.is_not(None),
@@ -974,13 +1022,17 @@ class DocumentService:
             Document.preprocessing.is_distinct_from(
                 case(
                     (
-                        Document.kind == DocumentKind.PDF.value,
-                        preprocessing_signature(indexing, DocumentKind.PDF.value, summarizer),
+                        and_(Document.kind == pdf, Document.ocr_pages > 0),
+                        preprocessing_signature(indexing, pdf, summarizer, ocr),
                     ),
+                    (Document.kind == pdf, preprocessing_signature(indexing, pdf, summarizer)),
                     else_=preprocessing_signature(indexing, None, summarizer),
                 )
             ),
         ]
+        if ocr:
+            # PDF indexados antes del OCR: no se sabe si tienen páginas escaneadas.
+            changed.append(and_(Document.kind == pdf, Document.ocr_pages.is_(None)))
         if indexing.context_prefix:
             changed += [
                 Document.indexed_title.is_distinct_from(Document.title),
