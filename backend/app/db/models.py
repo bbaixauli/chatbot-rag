@@ -184,7 +184,7 @@ class Document(Base):
     chunk_size_chars: Mapped[int | None] = mapped_column(Integer)
     chunk_overlap_chars: Mapped[int | None] = mapped_column(Integer)
     # Preprocesado con el que se indexó (`preprocessing_signature`, #62).
-    preprocessing: Mapped[str | None] = mapped_column(String(64))
+    preprocessing: Mapped[str | None] = mapped_column(String(128))
     # Título y categoría con los que se indexó (van en el texto de los vectores): si
     # cambian, el documento queda desactualizado.
     indexed_title: Mapped[str | None] = mapped_column(String(255))
@@ -195,6 +195,23 @@ class Document(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     summary_key: Mapped[str | None] = mapped_column(String(64))
     summary_error: Mapped[str | None] = mapped_column(Text)
+    # OCR (#142): páginas con poco texto encontradas al indexarlo (las que se transcriben si
+    # el OCR está activado), el texto reconocido de cada una (página → texto, para no
+    # volver a pedirlo al reindexar), la clave con que se reconoció (contenido, modelo,
+    # prompt y resolución) y el fallo de la última vez.
+    ocr_pages: Mapped[int | None] = mapped_column(Integer)
+    ocr_text: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
+    ocr_key: Mapped[str | None] = mapped_column(String(64))
+    ocr_error: Mapped[str | None] = mapped_column(Text)
+
+    @property
+    def ocr_recognized(self) -> int:
+        """Páginas cuyo texto reconocido por OCR se usó en la última indexación: todas, si su
+        preprocesado incluye el OCR, o las que se pudieron reconocer, si falló con alguna."""
+        if not self.ocr_text or ("ocr=" not in (self.preprocessing or "") and not self.ocr_error):
+            return 0
+        return sum(1 for text in self.ocr_text.values() if text)
+
     uploaded_by: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -181,6 +181,25 @@ class IndexingConfig(ConfigGroup):
     summary_llm_model: str | None = Field(max_length=MODEL_NAME_MAX_LENGTH)
 
 
+class OcrConfig(ConfigGroup):
+    """OCR con un modelo con visión (#142, ver `services/ocr.py`). Sin modelo, URL ni clave
+    propios se usan los del modelo de lenguaje."""
+
+    SETTINGS_PREFIX = "ocr_"
+    SECRET_FIELDS = ("api_key",)
+
+    enabled: bool
+    model: str | None = Field(default=None, max_length=MODEL_NAME_MAX_LENGTH)
+    base_url: str | None = None
+    api_key: SecretStr | None = None
+    # Las páginas con menos caracteres de texto que estos se transcriben.
+    min_chars: int = Field(ge=0, le=5000)
+    # Como mucho, páginas que se transcriben por documento.
+    max_pages: int = Field(ge=1, le=2000)
+    # Resolución de la imagen de cada página.
+    dpi: int = Field(ge=72, le=300)
+
+
 class RagConfig(ConfigGroup):
     """Recuperación de fragmentos para cada pregunta."""
 
@@ -384,13 +403,24 @@ class TlsConfig(ConfigGroup):
 
 
 GroupName = Literal[
-    "llm", "embeddings", "indexing", "rag", "chat", "limits", "users", "audit", "web", "tls"
+    "llm",
+    "embeddings",
+    "indexing",
+    "ocr",
+    "rag",
+    "chat",
+    "limits",
+    "users",
+    "audit",
+    "web",
+    "tls",
 ]
 
 GROUPS: dict[str, type[ConfigGroup]] = {
     "llm": LlmConfig,
     "embeddings": EmbeddingConfig,
     "indexing": IndexingConfig,
+    "ocr": OcrConfig,
     "rag": RagConfig,
     "chat": ChatLimits,
     "limits": RateLimits,
@@ -409,6 +439,7 @@ class RuntimeConfig(BaseModel):
     llm: LlmConfig
     embeddings: EmbeddingConfig
     indexing: IndexingConfig
+    ocr: OcrConfig
     rag: RagConfig
     chat: ChatLimits
     limits: RateLimits

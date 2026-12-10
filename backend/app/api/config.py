@@ -34,6 +34,7 @@ from app.core.runtime_config import (
     ConfigGroup,
     EmbeddingConfig,
     LlmConfig,
+    OcrConfig,
     RuntimeConfig,
     TlsConfig,
     UsersConfig,
@@ -42,6 +43,7 @@ from app.services.documents import DocumentService
 from app.services.embeddings import Embeddings, build_embeddings
 from app.services.llm import ChatMessage as LLMMessage
 from app.services.llm import LLMError, build_llm_client
+from app.services.ocr import OcrError, Transcriber, clean_transcription, sample_page
 from app.services.prompt_budget import CHARS_PER_TOKEN, TokenEstimator
 from app.services.runtime_config import ConfigStore
 from app.services.tokenizer import Tokenizer, TokenizerError, build_tokenizer
@@ -56,7 +58,7 @@ FAKE_PROVIDER = "fake"
 
 ConfigBody = Annotated[dict[str, Any], Body()]
 # Grupos con prueba de conexión.
-TESTABLE = ("llm", "embeddings", "users")
+TESTABLE = ("llm", "embeddings", "ocr", "users")
 # Credenciales opcionales para probar el inicio de sesión de un usuario del directorio.
 TEST_USER_FIELDS = ("test_username", "test_password")
 
@@ -284,6 +286,8 @@ async def check_connection(
             if isinstance(candidate, UsersConfig):
                 return await _check_directory(request, candidate, *test_user)
             config = store.current.replace_group(group, candidate)
+            if isinstance(candidate, OcrConfig):
+                return await _check_ocr(_documents(request).transcriber(config))
             return await _check_embeddings(build_embeddings(config))
     except TimeoutError:
         return TestOut(ok=False, detail=f"Sin respuesta en {TEST_TIMEOUT_SECONDS:.0f} s")
@@ -336,6 +340,21 @@ async def _check_tokenizer(config: LlmConfig, tokenizer: Tokenizer, detail: str)
             ),
         )
     return TestOut(ok=True, detail=f"{detail}.")
+
+
+async def _check_ocr(transcriber: Transcriber) -> TestOut:
+    """Transcribe una página de prueba con el modelo del OCR (#142)."""
+    try:
+        text = clean_transcription(await transcriber.transcribe(sample_page()))
+    except OcrError as exc:
+        return TestOut(ok=False, detail=str(exc))
+    model = getattr(transcriber, "model", "")
+    if not text:
+        return TestOut(ok=False, detail=f"El modelo «{model}» no ha reconocido ningún texto")
+    sample = " ".join(text.split())[:TEST_SAMPLE_CHARS]
+    return TestOut(
+        ok=True, detail=f"El modelo «{model}» reconoce en la página de prueba: «{sample}»"
+    )
 
 
 async def _check_embeddings(embeddings: Embeddings) -> TestOut:

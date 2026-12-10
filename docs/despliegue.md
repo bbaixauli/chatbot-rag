@@ -223,6 +223,7 @@ lenguaje y los embeddings):
 | Modelo de lenguaje | `CHATBOT_LLM_*` |
 | Embeddings | `CHATBOT_EMBEDDING_*` |
 | Indexación | `CHATBOT_UPLOAD_MAX_MB`, `CHATBOT_CHUNK_SIZE_CHARS`, `CHATBOT_CHUNK_OVERLAP_CHARS`, `CHATBOT_INDEXING_*` |
+| OCR | `CHATBOT_OCR_*` (ver [OCR de los PDF escaneados](#ocr-de-los-pdf-escaneados)) |
 | Recuperación | `CHATBOT_RAG_*` |
 | Conversación | `CHATBOT_CHAT_*`, `CHATBOT_SYSTEM_PROMPT_MAX_LENGTH` |
 | Límites de peticiones | `CHATBOT_RATE_LIMIT_*` |
@@ -306,6 +307,47 @@ Para ver qué identificadores de clave tiene el certificado de un servidor:
 openssl s_client -connect intranet.ejemplo.org:443 </dev/null 2>/dev/null \
   | openssl x509 -noout -text | grep -A1 "Key Identifier"
 ```
+
+#### OCR de los PDF escaneados
+
+Un PDF escaneado no tiene texto: sin OCR, no se puede indexar («El documento no contiene texto
+extraíble»), y de un PDF con algunas páginas escaneadas solo se indexan las demás. Con el
+**OCR** (*Configuración → OCR*, `CHATBOT_OCR_ENABLED`, **desactivado** por defecto), las
+páginas con poco texto las **transcribe un modelo con visión**:
+
+- **Qué páginas:** las que tienen menos caracteres de texto que el **umbral**
+  (`CHATBOT_OCR_MIN_CHARS`, 100 por defecto). Así se reconocen también las escaneadas a las
+  que la firma electrónica ha añadido solo su sello como texto. Con 0, ninguna.
+- **Cómo:** cada página se convierte en una imagen (`CHATBOT_OCR_DPI`, 150 ppp) y se envía al
+  modelo por la API de chat compatible con OpenAI, con la imagen en el mensaje (lo admiten
+  vLLM y LiteLLM). Se le pide transcribir el texto tal cual, en español o inglés, con las
+  tablas en Markdown y sin resumir ni inventar. Lo reconocido sustituye al texto de la página
+  y se indexa como el resto: las citas indican la página y enlazan al PDF original.
+- **Modelo:** el del chat, si tiene visión (p. ej. Qwen2.5-VL, Gemma 3 o Mistral Small 3.1),
+  con su servidor y su clave; o uno propio (`CHATBOT_OCR_MODEL`, `CHATBOT_OCR_BASE_URL` y
+  `CHATBOT_OCR_API_KEY`), por ejemplo la dirección de un vLLM que no esté publicado en
+  LiteLLM. **Probar conexión** envía una página de prueba y muestra lo que reconoce. En vLLM,
+  un modelo con visión admite imágenes sin más opciones; si limita las imágenes por petición
+  (`--limit-mm-per-prompt`), basta con 1.
+- **Coste:** una llamada al modelo por página, que ocupa la GPU mientras se indexa (un
+  escaneado de 100 páginas puede tardar varios minutos). Como mucho se reconocen
+  `CHATBOT_OCR_MAX_PAGES` páginas por documento (200); el resto queda sin texto y
+  *Documentos* lo indica.
+- **Reutilización:** lo reconocido se guarda en el documento con el contenido, el modelo, el
+  prompt y la resolución; reindexarlo (p. ej. al cambiar el troceado o el modelo de
+  embeddings) no vuelve a llamar al modelo.
+- **Si el modelo falla** con alguna página, el documento se indexa con lo que se haya podido
+  leer, queda desactualizado y *Documentos* muestra el motivo; **Reindexar desactualizados**
+  lo reintenta (solo esas páginas). Si no queda nada de texto, el documento queda con error.
+- **Al activarlo**, los PDF ya indexados quedan desactualizados (no se sabía si tenían páginas
+  escaneadas): **Reindexar desactualizados** los revisa y solo llama al modelo con las páginas
+  que lo necesitan. Los PDF que habían fallado por no tener texto están con error: se
+  reindexan seleccionándolos en la lista y pulsando **Reindexar**. Cambiar el modelo, el
+  umbral o la resolución deja desactualizados los PDF con páginas reconocidas; desactivarlo,
+  también (vuelven a su texto). Si se sube el umbral, para que se revisen todos los PDF hay que
+  **Reindexar todo**.
+- `app.diagnose` y `app.evaluation` (con los documentos de la aplicación) usan el texto
+  reconocido guardado, sin llamar al modelo; con `--documents`, los PDF escaneados se omiten.
 
 #### Limpieza del texto antes de indexar
 

@@ -234,14 +234,18 @@ def detects_headings(indexing: IndexingConfig, kind: str | None) -> bool:
 
 
 def preprocessing_signature(
-    indexing: IndexingConfig, kind: str | None = None, summary_model: str | None = None
+    indexing: IndexingConfig,
+    kind: str | None = None,
+    summary_model: str | None = None,
+    ocr: str | None = None,
 ) -> str:
     """Resumen del preprocesado vigente, que se guarda con cada documento indexado.
 
     Depende del tipo de documento (`kind`) en lo que solo se aplica a algunos: así, cambiar
     la detección de apartados solo deja desactualizados los PDF. `summary_model` es el
     modelo del resumen del documento (#64) si se aplicó: un documento al que no se le pudo
-    generar queda desactualizado y se reintenta al reindexarlo.
+    generar queda desactualizado y se reintenta al reindexarlo. `ocr` es la huella del OCR
+    (`services.ocr.ocr_fingerprint`) si se reconocieron sus páginas con poco texto (#142).
     """
     parts = [f"v{PREPROCESSING_VERSION}"]
     if indexing.strip_repeated_lines:
@@ -254,6 +258,8 @@ def preprocessing_signature(
         parts.append("apartados")
     if summary_model and indexing.context_prefix:
         parts.append(f"resumen={summary_fingerprint(summary_model)}")
+    if ocr:
+        parts.append(f"ocr={ocr}")
     return ";".join(parts)
 
 

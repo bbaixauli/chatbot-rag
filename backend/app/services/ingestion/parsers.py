@@ -51,8 +51,17 @@ def kind_for_filename(filename: str) -> DocumentKind | None:
     return EXTENSIONS.get(Path(filename).suffix.lower())
 
 
-def parse_document(path: Path, kind: DocumentKind) -> list[Section]:
-    """Extrae las secciones de texto de un fichero."""
+def no_text_message(kind: DocumentKind) -> str:
+    """Motivo del error de un documento sin texto."""
+    message = "El documento no contiene texto extraíble"
+    if kind is DocumentKind.PDF:
+        message += " (¿es un PDF escaneado? Activa el OCR en Administración → Configuración → OCR)"
+    return message
+
+
+def parse_document(path: Path, kind: DocumentKind, *, allow_empty: bool = False) -> list[Section]:
+    """Extrae las secciones de texto de un fichero. Sin texto, `ParseError` (o, con
+    `allow_empty`, ninguna sección: p. ej. un PDF escaneado que se reconocerá con OCR)."""
     try:
         if kind is DocumentKind.PDF:
             sections = parse_pdf(path)
@@ -70,11 +79,8 @@ def parse_document(path: Path, kind: DocumentKind) -> list[Section]:
         raise
     except Exception as exc:
         raise ParseError(f"No se pudo leer el fichero: {exc}") from exc
-    if not sections:
-        message = "El documento no contiene texto extraíble"
-        if kind is DocumentKind.PDF:
-            message += " (¿es un PDF escaneado sin OCR?)"
-        raise ParseError(message)
+    if not sections and not allow_empty:
+        raise ParseError(no_text_message(kind))
     return sections
 
 
