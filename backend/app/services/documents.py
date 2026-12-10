@@ -236,11 +236,14 @@ class DocumentService:
         chatbot_id: int,
         use_filename: bool = False,
         category_id: int | None = None,
+        title: str | None = None,
     ) -> UploadResult:
         """Descarga un documento por su dirección y lo da de alta (como `upload`).
 
-        Las páginas HTML se guardan reducidas a su contenido principal, en Markdown. Si la
-        dirección ya se había añadido, se devuelve ese documento como duplicado.
+        Las páginas HTML se guardan reducidas a su contenido principal, en Markdown. Con
+        `title` (#141), ese es el título, aunque se pida `use_filename`; sin él, el del
+        documento. Si la dirección ya se había añadido, se devuelve ese documento como
+        duplicado, sin cambiar su título.
         """
         config = self._config.current
         try:
@@ -258,7 +261,7 @@ class DocumentService:
         max_bytes = config.indexing.upload_max_mb * 1024 * 1024
         try:
             download = await self.fetcher.fetch(url, config.web, max_bytes, tls=config.tls)
-            kind, name, body, title = await _content(download)
+            kind, name, body, page_title = await _content(download)
         except WebError as exc:
             raise UploadError(str(exc)) from exc
         return await self._save(
@@ -267,9 +270,9 @@ class DocumentService:
             BytesReader(body),
             uploaded_by,
             chatbot_id=chatbot_id,
-            use_filename=use_filename,
+            use_filename=use_filename and title is None,
             category_id=category_id,
-            title=title,
+            title=title or page_title,
             source=Source(url, download.etag, download.last_modified),
         )
 

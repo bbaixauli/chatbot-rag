@@ -190,6 +190,18 @@ metadatos (`og:title`…), o su `<title>` (sin el nombre del sitio si la página
 `og:site_name` o `application-name`), o su único `<h1>`; el de los demás, el de sus metadatos. Las **referencias del chat enlazan a la dirección
 original** (los PDF, a la página citada). Reindexar no vuelve a descargar.
 
+Para darle **otro título**, escríbelo en la misma línea, tras la dirección y un espacio (o un
+tabulador, para pegar dos columnas de una hoja de cálculo):
+
+```
+https://intranet.ejemplo.org/normativa.pdf Normativa interna de gastos
+https://intranet.ejemplo.org/vacaciones
+```
+
+Ese título tiene prioridad sobre el del documento y sobre *Usar el nombre del fichero como
+título*, y se conserva en las actualizaciones periódicas. Una dirección ya añadida no cambia de
+título (se puede cambiar pulsando en él).
+
 Por seguridad, solo se admiten direcciones `http` y `https` sin usuario ni contraseña (no hay
 acceso con autenticación), la descarga tiene un tiempo y un tamaño máximos y se comprueba el
 destino de cada redirección. En *Configuración → Documentos web* se fija el tiempo máximo y,
@@ -462,7 +474,7 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 | POST | `/api/v1/admin/documents/reindex` | Reindexar todos los del chatbot (con `?all_chatbots=true`, los de todos) (admin) |
 | POST | `/api/v1/admin/documents/reindex-outdated` | Reindexar los desactualizados (admin) |
 | POST | `/api/v1/admin/documents/{id}/refresh` | Comprobar ahora si ha cambiado un documento web; devuelve el documento actualizado (404 si se borra por no encontrarse) (admin) |
-| POST | `/api/v1/admin/documents/urls` | Descargar y dar de alta documentos por su dirección web (`urls`, hasta 50; `category_id` y `use_filename` opcionales); un resultado por dirección (admin) |
+| POST | `/api/v1/admin/documents/urls` | Descargar y dar de alta documentos por su dirección web (`urls`, hasta 50: cada una, la dirección o `{url, title}` con el título que tendrá el documento; `category_id` y `use_filename` opcionales, y un título indicado gana a `use_filename`); un resultado por dirección (admin) |
 | GET/PATCH/DELETE | `/api/v1/admin/documents/{id}` | Detalle / cambiar título o categoría / eliminar (admin) |
 | POST | `/api/v1/admin/documents/{id}/reindex` | Reindexar uno (admin) |
 | GET | `/api/v1/admin/documents/{id}/file` | Descargar el original (admin) |
