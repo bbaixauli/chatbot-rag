@@ -383,6 +383,22 @@ Los vectores se calculan igual que en la aplicación, con el título, el nombre 
 categoría de cada documento: con los documentos subidos, los suyos; con `--documents`, el
 título de los metadatos de cada fichero (o su nombre) y sin categoría.
 
+Para no escribirlo desde cero, `app.eval_export` genera un **borrador con las preguntas que se
+han hecho en el chat** (las respondidas, sin repetidas ni las muy cortas, las más recientes
+primero):
+
+```bash
+docker compose exec backend python -m app.eval_export --output /data/eval-preguntas.json
+# Opciones: --chatbot <identificador>, --dias 90, --maximo 50
+```
+
+Como fuentes esperadas propone las que **citó** el asistente (fichero y página); si no citó
+ninguna, las que consultó, y si no encontró nada, ninguna. Cada pregunta lleva una `nota` con
+el principio de la respuesta y lo que conviene revisar (`app.evaluation` la ignora). **Hay que
+revisarlo antes de usarlo:** si una respuesta era incorrecta, su fuente esperada también lo es,
+y la evaluación daría por buena la búsqueda que falló. No se exporta quién preguntó, pero las
+preguntas pueden tener datos personales: deja el fichero en el servidor y bórralo al terminar.
+
 El informe muestra, por configuración, el acierto@k, MRR, recall, precisión y falsos positivos,
 y recomienda el tamaño de fragmento, el solapamiento, el top-k y la puntuación mínima.
 Tras cambiar el troceado hay que reindexar los documentos.
