@@ -390,3 +390,19 @@ def test_parse_range(header: str | None, expected: object) -> None:
     from app.api.documents import parse_range
 
     assert parse_range(header, 10) == expected
+
+
+async def test_evaluation_downloads_originals_without_a_path(
+    app: FastAPI, admin: AsyncClient, settings: Settings, tmp_path: Path
+) -> None:
+    from app.evaluation import documents_from_app
+
+    document = await streamed_document(app, admin)
+    files = app.state.documents.files
+
+    skipped = await documents_from_app(settings, files=files)
+    [source] = await documents_from_app(settings, files=files, workdir=tmp_path / "eval")
+
+    assert skipped == []
+    assert source.path == tmp_path / "eval" / f"{document['id']}.md"
+    assert source.path.read_text(encoding="utf-8") == "# Título\n\n0123456789"
