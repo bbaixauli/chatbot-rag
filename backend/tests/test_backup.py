@@ -169,3 +169,61 @@ async def test_cli(
 
     assert main(["restore", str(archive)], restored) == 1
     assert "--force" in capsys.readouterr().err
+
+
+async def test_backups_skip_upload_temps(
+    app: FastAPI, client: AsyncClient, settings: Settings, tmp_path: Path
+) -> None:
+    await _index_document(app, client)
+    (settings.uploads_dir / ".subida-en-curso").write_bytes(b"x")
+
+    archive = create_backup(settings, tmp_path / "copias")
+
+    with tarfile.open(archive) as tar:
+        assert not any(".subida-" in name for name in tar.getnames())
+
+
+async def test_backup_without_files_keeps_the_current_originals(
+    app: FastAPI, client: AsyncClient, settings: Settings, tmp_path: Path
+) -> None:
+    await _index_document(app, client)
+    archive = create_backup(settings, tmp_path / "copias", with_files=False)
+    with tarfile.open(archive) as tar:
+        assert tar.getnames() == ["app.db"]
+    restored = _restored_settings(tmp_path)
+    restored.uploads_dir.mkdir(parents=True)
+    (restored.uploads_dir / "actual.md").write_text("x")
+
+    assert restore_backup(restored, archive) == 1
+
+    assert (restored.uploads_dir / "actual.md").exists()
+
+
+async def test_backup_of_an_empty_installation_empties_the_originals(
+    app: FastAPI, settings: Settings, tmp_path: Path
+) -> None:
+    archive = create_backup(settings, tmp_path / "copias")
+    with tarfile.open(archive) as tar:
+        assert tar.getnames() == ["app.db", "uploads"]
+    restored = _restored_settings(tmp_path)
+    restored.uploads_dir.mkdir(parents=True)
+    (restored.uploads_dir / "sobrante.md").write_text("x")
+
+    restore_backup(restored, archive)
+
+    assert list(restored.uploads_dir.iterdir()) == []
+
+
+def test_cli_without_files(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[bool] = []
+
+    def fake_create(*args: object, with_files: bool) -> Path:
+        calls.append(with_files)
+        return tmp_path / "copia.tar.gz"
+
+    monkeypatch.setattr("app.backup.create_backup", fake_create)
+
+    assert main(["create", "--sin-ficheros"], settings) == 0
+    assert calls == [False]

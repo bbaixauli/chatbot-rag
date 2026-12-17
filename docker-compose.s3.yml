@@ -1,0 +1,33 @@
+# Originales de los documentos en RustFS (almacenamiento compatible con S3).
+# Uso: docker compose -f docker-compose.yml -f docker-compose.s3.yml up -d --build
+# Con el escalado, los tres ficheros y CHATBOT_UV_EXTRAS="escalado s3".
+# La configuración (CHATBOT_FILE_STORE=s3 y CHATBOT_S3_*) va en .env, que leen la API y los
+# workers. Ver docs/despliegue.md, sección «Originales en S3».
+
+services:
+  backend:
+    build:
+      args:
+        UV_EXTRAS: ${CHATBOT_UV_EXTRAS:-s3}
+    depends_on:
+      rustfs:
+        condition: service_healthy
+
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: ${CHATBOT_S3_ACCESS_KEY:?Define CHATBOT_S3_ACCESS_KEY en .env}
+      RUSTFS_SECRET_KEY: ${CHATBOT_S3_SECRET_KEY:?Define CHATBOT_S3_SECRET_KEY en .env}
+      # Sin consola web: los originales se gestionan desde la aplicación.
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      retries: 24
+    restart: unless-stopped
+    # No se publica ningún puerto: solo el backend (y los workers) acceden a RustFS.
+
+volumes:
+  rustfs-data:

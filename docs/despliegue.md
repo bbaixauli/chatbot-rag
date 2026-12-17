@@ -70,6 +70,98 @@ Notas:
   y los workers reindexan los documentos.
 - `scripts/escalado-smoke.sh` comprueba este despliegue con dos workers.
 
+## Originales en S3
+
+Por defecto, los originales de los documentos se guardan en el volumen de datos
+(`/data/uploads`). También se pueden guardar en un almacenamiento compatible con S3: un
+**RustFS** propio (`docker-compose.s3.yml`), MinIO, Garage o el S3 que ya tenga la
+organización. Tiene sentido si la API y los workers corren en máquinas distintas, o si la
+organización ya hace copias del almacenamiento; en una sola máquina, el volumen de datos es más
+sencillo.
+
+```
+backend (API) ─┐                      ┌─ bucket chatbot-rag
+               ├──► S3 (RustFS…) ─────┤   └ documentos/<id>.pdf, <id>.docx…
+worker × N ────┘                      └─ solo en la red interna
+```
+
+Con RustFS en un contenedor, añade a `.env`:
+
+```dotenv
+CHATBOT_FILE_STORE=s3
+CHATBOT_S3_ENDPOINT_URL=http://rustfs:9000
+CHATBOT_S3_ACCESS_KEY=chatbot
+# Genera una con: python -c "import secrets; print(secrets.token_urlsafe(24))"
+CHATBOT_S3_SECRET_KEY=...
+```
+
+y arranca con el fichero de S3:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.s3.yml up -d --build
+# Con el escalado, los tres ficheros y el extra de los dos:
+CHATBOT_UV_EXTRAS="escalado s3" docker compose -f docker-compose.yml \
+  -f docker-compose.escalado.yml -f docker-compose.s3.yml up -d --build
+```
+
+`docker-compose.s3.yml` añade RustFS (sin publicar puertos ni la consola web) y construye la
+imagen con el extra `s3`. Las mismas claves de `.env` son las del administrador de RustFS. El
+bucket (`CHATBOT_S3_BUCKET`, `chatbot-rag` por defecto) se crea al arrancar si no existe.
+
+Con un S3 de la organización, no uses `docker-compose.s3.yml`: construye la imagen con
+`CHATBOT_UV_EXTRAS=s3` y configura en `.env`:
+
+| Variable | Valor |
+|---|---|
+| `CHATBOT_S3_ENDPOINT_URL` | Dirección del servidor (`https://s3.organizacion.es`); vacía, AWS |
+| `CHATBOT_S3_REGION` | Región (`us-east-1` por defecto; la mayoría de servidores propios la ignoran) |
+| `CHATBOT_S3_BUCKET` | Bucket (si no existe, la cuenta necesita permiso para crearlo) |
+| `CHATBOT_S3_PREFIX` | Delante de cada original (`documentos/` por defecto): permite compartir el bucket |
+| `CHATBOT_S3_ACCESS_KEY`, `CHATBOT_S3_SECRET_KEY` | Cuenta con permiso de leer, escribir, borrar y listar en el bucket |
+| `CHATBOT_S3_CA_CERT_FILE` | CA que firma el certificado del servidor, si es de la organización (en el volumen de datos, p. ej. `/data/certs/ca-s3.pem`) |
+
+En producción no se admiten las claves de ejemplo (`rustfsadmin`, `minioadmin` ni la de
+`.env.example`).
+
+Funcionamiento:
+
+- Los originales se sirven a través del backend, que comprueba quién puede verlos; el bucket
+  no necesita ser accesible desde los navegadores. Los PDF se abren en la página citada
+  (peticiones `Range`).
+- Para indexar, el backend o el worker descarga el original a un temporal del volumen de datos
+  y lo borra al terminar.
+- Si S3 no responde, la aplicación arranca igualmente (el log lo indica). Las subidas fallan,
+  los enlaces a los originales responden «El almacenamiento de los documentos no responde» y
+  una reindexación conserva la versión anterior del documento con el error a la vista.
+- `python -m app.storage check` comprueba el acceso al bucket y lista lo que sobra o falta
+  (ver [Carpeta de los originales](#carpeta-de-los-originales)).
+
+### Pasar los originales a S3 (y volver)
+
+`python -m app.storage migrate` copia los originales del volumen de datos al S3 de
+`CHATBOT_S3_*` (`--to s3`) o al revés (`--to local`). Comprueba cada original con su SHA-256,
+no borra nada del origen y se salta lo que ya está en el destino, así que se puede repetir:
+
+```bash
+# 1. Con la configuración de S3 en .env pero CHATBOT_FILE_STORE=local, y la aplicación en
+#    marcha: copia lo que hay.
+docker compose -f docker-compose.yml -f docker-compose.s3.yml up -d --build
+docker compose exec backend python -m app.storage migrate --to s3
+# 2. Para la API (y los workers) y copia lo subido mientras tanto.
+docker compose stop backend
+docker compose run --rm --no-deps backend python -m app.storage migrate --to s3
+# 3. CHATBOT_FILE_STORE=s3 en .env y arranca.
+docker compose up -d
+```
+
+Para volver al disco, lo mismo con `--to local` y `CHATBOT_FILE_STORE=local`. Cuando todo
+funcione, borra los originales del almacenamiento que ya no se usa (la carpeta
+`/data/uploads` o el bucket). Si algún original no está o no coincide con su SHA-256, el
+comando lo lista y termina con el código 2; esos documentos hay que volver a subirlos.
+
+`scripts/s3-smoke.sh` comprueba este despliegue: migración, uso, copia, restauración y vuelta
+al disco.
+
 ## Base de datos PostgreSQL
 
 Por defecto, la base de datos es un fichero SQLite en el volumen de datos, suficiente para una
@@ -1148,6 +1240,12 @@ Los comandos son los mismos con SQLite y con [PostgreSQL](#base-de-datos-postgre
 
 Una copia de SQLite no se restaura en PostgreSQL ni al revés.
 
+Con los [originales en S3](#originales-en-s3), la copia los descarga del bucket y los guarda en
+el fichero como si estuvieran en el disco: una copia hecha con S3 se restaura en una instalación
+con disco y al revés. Si la organización ya hace copias del bucket, `--sin-ficheros` deja fuera
+los originales (solo la base de datos); al restaurar una copia así, se conservan los originales
+que haya.
+
 ### Crear una copia
 
 Se puede hacer con la aplicación en marcha:
@@ -1198,7 +1296,8 @@ docker compose run --rm -v "$PWD/backups:/restaurar:ro" --entrypoint python back
 docker compose start backend
 ```
 
-`--force` sustituye la base de datos y los documentos actuales. Al arrancar, el backend reindexa
+`--force` sustituye la base de datos y los documentos actuales (con S3, vacía el prefijo del
+bucket y sube los originales de la copia; el bucket debe estar en marcha). Al arrancar, el backend reindexa
 todos los documentos (en *Administración → Documentos* se ve el progreso). Mientras tanto, el
 chat responde sin documentación.
 
@@ -1244,6 +1343,12 @@ reiniciar la API, persistencia de los datos y que la contraseña (con caracteres
 aparece en los logs, y la copia de seguridad en formato portable y su restauración (con la
 reindexación en Qdrant por los workers). También se ejecuta en el CI.
 
+`scripts/s3-smoke.sh` comprueba los [originales en S3](#originales-en-s3) con RustFS (puerto
+18140): migración desde el disco (repetida, sin copiar dos veces), descarga parcial de un PDF
+servido desde el bucket, subida, reindexación y chat con S3, `app.storage check`, copia de
+seguridad con los originales y restauración en el bucket, y vuelta al disco. También se ejecuta
+en el CI.
+
 `scripts/https-smoke.sh` comprueba el despliegue con `docker-compose.https.yml` (puertos 18443
 y 18081) en sus dos modos: certificado autofirmado (extrayendo la CA interna) y certificado
 propio (con una CA de prueba, incluida su renovación), la redirección a HTTPS, HSTS, la cookie
@@ -1264,12 +1369,13 @@ aceptar una falsificada). También se ejecuta en el CI.
 | Todos los usuarios reciben `429` a la vez | Hay un proxy delante sin configurar `real_ip` (ver HTTPS) |
 | El modelo dice que los documentos no contienen la respuesta | Revisa el índice y la recuperación con `app.diagnose` (abajo) |
 | El log avisa de ficheros «que no son de ningún documento» o de documentos sin su original | Revisa la carpeta de originales (abajo) |
+| «El almacenamiento de los documentos no responde» al abrir un original o al subir | Con S3, el backend no alcanza el bucket: revisa `docker compose logs rustfs` (o el servidor S3), `CHATBOT_S3_*` y `python -m app.storage check` |
 | La cabecera muestra «Documentación no disponible» | `/api/v1/health` no alcanza el índice vectorial o el servicio de embeddings: el chat responde sin documentación y lo avisa en cada respuesta. Revisa `docker compose logs backend` («Estado: falla…») y la configuración de embeddings. El estado se comprueba como mucho una vez por minuto; el healthcheck de Docker no reinicia el contenedor por esto |
 
 ### Carpeta de los originales
 
 Cada subida se escribe primero en un temporal (`.subida-…`, `.zip-…`, `.actualizacion-…`) dentro
-de `/data/uploads`. Si el contenedor se para a mitad de una subida, el temporal se queda; el
+de `/data/uploads` (también con S3: de ahí se sube al bucket). Si el contenedor se para a mitad de una subida, el temporal se queda; el
 backend borra al arrancar los que tienen más de una hora. Avisa en el log, sin borrarlos, si hay
 ficheros que no son el original de ningún documento o documentos cuyo original falta.
 
@@ -1278,7 +1384,8 @@ docker compose exec backend python -m app.storage check         # lo lista
 docker compose exec backend python -m app.storage check --fix   # borra temporales y huérfanos
 ```
 
-Solo cuenta lo que tiene más de una hora, para no tocar subidas en curso. Los documentos sin
+Con S3, revisa además los objetos del bucket bajo `CHATBOT_S3_PREFIX` (y falla si no lo
+alcanza). Solo cuenta lo que tiene más de una hora, para no tocar subidas en curso. Los documentos sin
 original no se pueden reindexar: vuelve a subirlos o bórralos desde *Documentos*. Código de
 salida: 0 en orden, 1 por error y 2 si queda algo por resolver.
 

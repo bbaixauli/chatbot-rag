@@ -132,3 +132,4 @@ jobs:
       - run: scripts/escalado-smoke.sh
       - run: scripts/https-smoke.sh
       - run: scripts/postgres-smoke.sh
+      - run: scripts/s3-smoke.sh

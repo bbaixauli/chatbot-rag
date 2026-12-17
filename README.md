@@ -27,7 +27,8 @@ docs/                Guía de despliegue
 scripts/             Pruebas de humo del despliegue con Docker
 docker-compose.yml   Despliegue con Docker (y docker-compose.escalado.yml: Qdrant, Redis y workers;
                      docker-compose.https.yml: HTTPS con Caddy;
-                     docker-compose.postgres.yml: base de datos PostgreSQL)
+                     docker-compose.postgres.yml: base de datos PostgreSQL;
+                     docker-compose.s3.yml: originales en RustFS)
 deploy/caddy/        Configuración de Caddy (proxy HTTPS)
 data/                Datos locales: BD, índice y ficheros subidos (no versionado)
 ```
@@ -286,7 +287,9 @@ Si se cambia de modelo, pulsa **Reindexar todo** en *Administración → Documen
 
 Para volúmenes grandes, el índice puede estar en **Qdrant** y la indexación repartirse entre
 **workers** con una cola en **Redis** (`docker-compose.escalado.yml`, ver la
-[guía de despliegue](docs/despliegue.md#escalado-qdrant-y-workers)).
+[guía de despliegue](docs/despliegue.md#escalado-qdrant-y-workers)). Los originales de los
+documentos pueden guardarse en un almacenamiento compatible con S3, como RustFS
+(`docker-compose.s3.yml`, ver [Originales en S3](docs/despliegue.md#originales-en-s3)).
 
 ### Respuestas con referencias
 

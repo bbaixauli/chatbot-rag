@@ -10,6 +10,7 @@ su hash, aplicar el límite de tamaño y leer su título; `put` lo guarda despu�
 
 import asyncio
 import errno
+import hashlib
 import os
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -181,3 +182,19 @@ class LocalFileStore:
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
         # Ya está en disco: no hace falta copiarlo.
         yield path
+
+
+async def download(files: FileStore, key: str, target: Path) -> tuple[str, int]:
+    """Copia el original `key` a `target` (en disco) y devuelve su SHA-256 y su tamaño."""
+    sha = hashlib.sha256()
+    size = 0
+    await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
+    handle = await asyncio.to_thread(target.open, "wb")
+    try:
+        async for chunk in files.iter_bytes(key):
+            sha.update(chunk)
+            size += len(chunk)
+            await asyncio.to_thread(handle.write, chunk)
+    finally:
+        await asyncio.to_thread(handle.close)
+    return sha.hexdigest(), size

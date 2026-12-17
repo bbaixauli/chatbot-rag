@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import json
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -38,7 +39,7 @@ from app.services.backends import build_file_store
 from app.services.chatbots import ChatbotNotFoundError, chatbot_id_for
 from app.services.condense import condense_question
 from app.services.embeddings import Embeddings, build_embeddings
-from app.services.files import FileStore, document_key
+from app.services.files import FileStore, document_key, download
 from app.services.ingestion.parsers import ParseError, kind_for_filename, parse_document
 from app.services.ingestion.preprocess import (
     build_chunks,
@@ -127,11 +128,15 @@ def documents_from_folder(folder: Path) -> list[SourceDocument]:
 
 
 async def documents_from_app(
-    settings: Settings, chatbot: str | None = None, files: FileStore | None = None
+    settings: Settings,
+    chatbot: str | None = None,
+    files: FileStore | None = None,
+    workdir: Path | None = None,
 ) -> list[SourceDocument]:
     """Documentos indexados de un chatbot (por su identificador; sin indicarlo, el
     predeterminado) (base de datos y almacenamiento de los originales: por defecto, el de la
-    configuración)."""
+    configuración). Los originales que no están en disco (S3) se descargan a `workdir`; sin
+    ella, se omiten."""
     files = files or build_file_store(settings)
     engine = build_engine(settings.resolved_database_url)
     try:
@@ -148,8 +153,13 @@ async def documents_from_app(
             documents = []
             for row, category in rows.all():
                 key = document_key(row)
+                if not await files.exists(key):
+                    continue
                 path = files.local_path(key)
-                if path is not None and await files.exists(key):
+                if path is None and workdir is not None:
+                    path = workdir / key
+                    await download(files, key, path)
+                if path is not None:
                     documents.append(
                         SourceDocument(
                             path,
@@ -573,10 +583,22 @@ async def main_async(
     """Ejecuta la evaluación: el informe va a `out` y el progreso, a `status`."""
     args = build_parser().parse_args(argv)
     cases = load_dataset(args.dataset)
+    with tempfile.TemporaryDirectory(prefix="evaluacion-") as originals:
+        return await _evaluate(args, cases, settings, out, status, Path(originals))
+
+
+async def _evaluate(
+    args: argparse.Namespace,
+    cases: list[EvaluationCase],
+    settings: Settings,
+    out: TextIO,
+    status: TextIO | None,
+    originals: Path,
+) -> int:
     documents = (
         documents_from_folder(args.documents)
         if args.documents
-        else await documents_from_app(settings, args.chatbot)
+        else await documents_from_app(settings, args.chatbot, workdir=originals)
     )
     config = await load_runtime_config(settings)
 
