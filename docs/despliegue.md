@@ -1263,7 +1263,24 @@ aceptar una falsificada). También se ejecuta en el CI.
 | Las sesiones de administración se pierden al reiniciar (fuera de Docker) | Falta `CHATBOT_SESSION_SECRET` |
 | Todos los usuarios reciben `429` a la vez | Hay un proxy delante sin configurar `real_ip` (ver HTTPS) |
 | El modelo dice que los documentos no contienen la respuesta | Revisa el índice y la recuperación con `app.diagnose` (abajo) |
+| El log avisa de ficheros «que no son de ningún documento» o de documentos sin su original | Revisa la carpeta de originales (abajo) |
 | La cabecera muestra «Documentación no disponible» | `/api/v1/health` no alcanza el índice vectorial o el servicio de embeddings: el chat responde sin documentación y lo avisa en cada respuesta. Revisa `docker compose logs backend` («Estado: falla…») y la configuración de embeddings. El estado se comprueba como mucho una vez por minuto; el healthcheck de Docker no reinicia el contenedor por esto |
+
+### Carpeta de los originales
+
+Cada subida se escribe primero en un temporal (`.subida-…`, `.zip-…`, `.actualizacion-…`) dentro
+de `/data/uploads`. Si el contenedor se para a mitad de una subida, el temporal se queda; el
+backend borra al arrancar los que tienen más de una hora. Avisa en el log, sin borrarlos, si hay
+ficheros que no son el original de ningún documento o documentos cuyo original falta.
+
+```bash
+docker compose exec backend python -m app.storage check         # lo lista
+docker compose exec backend python -m app.storage check --fix   # borra temporales y huérfanos
+```
+
+Solo cuenta lo que tiene más de una hora, para no tocar subidas en curso. Los documentos sin
+original no se pueden reindexar: vuelve a subirlos o bórralos desde *Documentos*. Código de
+salida: 0 en orden, 1 por error y 2 si queda algo por resolver.
 
 ### Diagnóstico del índice y de la recuperación
 
