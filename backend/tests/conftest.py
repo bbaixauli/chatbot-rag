@@ -25,6 +25,10 @@ from app.core.config import Settings
 # CHATBOT_* del entorno (un test que necesite una la define con `monkeypatch.setenv`).
 # Se hace antes de importar `app.main`, que crea una aplicación al importarse.
 TEST_DATABASE_URL = os.environ.get("CHATBOT_TEST_DATABASE_URL")
+# Servidor S3 para los tests del almacenamiento (#151; en la CI, RustFS). Sin él, se omiten.
+TEST_S3_ENDPOINT = os.environ.get("CHATBOT_TEST_S3_ENDPOINT")
+TEST_S3_ACCESS_KEY = os.environ.get("CHATBOT_TEST_S3_ACCESS_KEY", "rustfsadmin")
+TEST_S3_SECRET_KEY = os.environ.get("CHATBOT_TEST_S3_SECRET_KEY", "rustfsadmin")
 for _name in [name for name in os.environ if name.upper().startswith("CHATBOT_")]:
     del os.environ[_name]
 Settings.model_config["env_file"] = None

@@ -8,7 +8,11 @@ from app.services.vectorstore import ChromaVectorStore, VectorStore
 
 
 def build_file_store(settings: Settings) -> FileStore:
-    """Originales en disco, en `uploads_dir` (#150)."""
+    """Originales en disco, en `uploads_dir` (por defecto, #150), o en S3 (#151)."""
+    if settings.file_store == "s3":
+        from app.services.s3_store import S3FileStore
+
+        return S3FileStore.from_settings(settings)
     return LocalFileStore(settings.uploads_dir)
 
 

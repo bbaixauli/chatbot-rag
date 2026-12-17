@@ -13,9 +13,24 @@ jobs:
   backend:
     name: Backend (lint, tipos, tests)
     runs-on: ubuntu-latest
+    services:
+      # Almacenamiento S3 de los originales (#151): los tests de S3 se ejecutan contra él.
+      rustfs:
+        image: rustfs/rustfs:1.0.7
+        env:
+          RUSTFS_ACCESS_KEY: rustfsadmin
+          RUSTFS_SECRET_KEY: rustfsadmin
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "curl -fsS http://127.0.0.1:9000/health"
+          --health-interval 5s
+          --health-retries 24
     defaults:
       run:
         working-directory: backend
+    env:
+      CHATBOT_TEST_S3_ENDPOINT: http://localhost:9000
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7

@@ -19,8 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.db.models import Document
-from app.services.documents import TEMP_PREFIXES
-from app.services.files import FileStore, FileStoreError, StoredFile, document_key
+from app.services.files import (
+    TEMP_PREFIXES,
+    FileStore,
+    FileStoreError,
+    StoredFile,
+    document_key,
+)
 
 logger = logging.getLogger(__name__)
 

@@ -2,7 +2,7 @@
 
 Cada original se guarda con una clave (`document_key`: el id del documento y su extensión).
 `LocalFileStore` los guarda en una carpeta (la de siempre, `uploads_dir`); otras
-implementaciones (S3, #151) cumplen el mismo `FileStore`.
+implementaciones (`S3FileStore`, #151) cumplen el mismo `FileStore`.
 
 Las subidas se escriben primero en un temporal local (`Settings.staging_dir`) para calcular
 su hash, aplicar el límite de tamaño y leer su título; `put` lo guarda después con su clave.
@@ -18,6 +18,17 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 from app.db.models import Document, DocumentKind
+
+# Bloques en que se leen los originales para servirlos.
+READ_CHUNK_BYTES = 256 * 1024
+
+# Prefijos de los temporales en `Settings.staging_dir` (ver `uploads.py`, que borra los
+# abandonados): subidas, ZIP, actualizaciones de documentos web y copias locales de S3.
+UPLOAD_TEMP = ".subida-"
+ARCHIVE_TEMP = ".zip-"
+REFRESH_TEMP = ".actualizacion-"
+DOWNLOAD_TEMP = ".descarga-"
+TEMP_PREFIXES = (UPLOAD_TEMP, ARCHIVE_TEMP, REFRESH_TEMP, DOWNLOAD_TEMP)
 
 
 class FileStoreError(Exception):
@@ -45,6 +56,19 @@ def document_key(document: Document) -> str:
 
 class FileStore(Protocol):
     """Operaciones sobre los originales. Una clave que no existe no es un error al borrar."""
+
+    async def prepare(self) -> None:
+        """Deja listo el almacenamiento al arrancar (p. ej. crea el bucket)."""
+        ...
+
+    async def stat(self, key: str) -> StoredFile | None:
+        """El original guardado con esa clave, o `None` si no existe."""
+        ...
+
+    def iter_bytes(self, key: str, start: int = 0, end: int | None = None) -> AsyncIterator[bytes]:
+        """El contenido del original, de `start` a `end` (incluido; `None`: hasta el final),
+        en bloques. `FileNotFoundError` si no existe."""
+        ...
 
     async def put(self, key: str, source: Path) -> None:
         """Guarda el fichero local `source` con la clave `key` (sustituye al que hubiera).
@@ -85,6 +109,35 @@ class LocalFileStore:
 
     def local_path(self, key: str) -> Path:
         return self._path(key)
+
+    async def prepare(self) -> None:
+        await asyncio.to_thread(self.root.mkdir, parents=True, exist_ok=True)
+
+    async def stat(self, key: str) -> StoredFile | None:
+        path = self._path(key)
+        try:
+            stat = await asyncio.to_thread(path.stat)
+        except FileNotFoundError:
+            return None
+        return StoredFile(key, stat.st_size, stat.st_mtime)
+
+    async def iter_bytes(
+        self, key: str, start: int = 0, end: int | None = None
+    ) -> AsyncIterator[bytes]:
+        handle = await asyncio.to_thread(self._path(key).open, "rb")
+        try:
+            await asyncio.to_thread(handle.seek, start)
+            remaining = None if end is None else end - start + 1
+            while remaining is None or remaining > 0:
+                size = READ_CHUNK_BYTES if remaining is None else min(READ_CHUNK_BYTES, remaining)
+                chunk = await asyncio.to_thread(handle.read, size)
+                if not chunk:
+                    break
+                if remaining is not None:
+                    remaining -= len(chunk)
+                yield chunk
+        finally:
+            await asyncio.to_thread(handle.close)
 
     async def put(self, key: str, source: Path) -> None:
         target = self._path(key)
