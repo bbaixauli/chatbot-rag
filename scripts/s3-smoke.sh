@@ -94,7 +94,7 @@ vacaciones=$(document_id vacaciones.md)
 [ -n "$vacaciones" ] || fail "no se encontró el documento"
 curl -fsS "$BASE/api/v1/documents/$vacaciones/file" -b "$COOKIES" > "$WORK/descargado.md"
 cmp -s "$WORK/descargado.md" "$WORK/vacaciones.md" || fail "el original servido desde S3 no coincide"
-status=$(curl -s -o "$WORK/parte.md" -w '%{http_code}' -H 'Range: bytes=0-8' -b "$COOKIES" \
+status=$(curl -s -o "$WORK/parte.md" -w '%{http_code}' -H 'Range: bytes=0-9' -b "$COOKIES" \
   "$BASE/api/v1/documents/$vacaciones/file")
 [ "$status" = 206 ] || fail "Range no devolvió 206: $status"
 [ "$(cat "$WORK/parte.md")" = "# Polític" ] || fail "rango inesperado: $(cat "$WORK/parte.md")"
