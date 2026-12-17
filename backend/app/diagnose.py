@@ -38,12 +38,12 @@ from app.core.config import Settings, get_settings
 from app.core.runtime_config import RuntimeConfig, StaticConfig
 from app.db.models import Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
-from app.services.backends import build_vector_store, close_vector_store
+from app.services.backends import build_file_store, build_vector_store, close_vector_store
 from app.services.category_names import detect_categories, named_categories
 from app.services.chatbots import ChatbotNotFoundError, chatbot_id_for
 from app.services.document_names import detect_documents
-from app.services.documents import document_file_path
 from app.services.embeddings import EmbeddingError, Embeddings, build_embeddings
+from app.services.files import FileStore, document_key
 from app.services.ingestion.parsers import ParseError, parse_document
 from app.services.ingestion.preprocess import (
     build_chunks,
@@ -276,8 +276,10 @@ async def diagnose_document(
     max_chunks: int | None = None,
     batch_check: bool = False,
     truncation_check: bool = False,
+    files: FileStore | None = None,
 ) -> DocumentReport:
-    """Compara lo indexado de un documento con lo que se generaría ahora."""
+    """Compara lo indexado de un documento con lo que se generaría ahora. `files`: dónde
+    están los originales (por defecto, el almacenamiento de la configuración)."""
     report = DocumentReport(
         document_id=document.id,
         filename=document.filename,
@@ -321,29 +323,31 @@ async def diagnose_document(
         report.problems.append(f"Faltan fragmentos en el índice: {missing[:20]}")
 
     # Fragmentos que generaría ahora el fichero original con la configuración actual.
-    path = document_file_path(settings, document)
-    if not path.exists():
-        report.problems.append(f"No se encuentra el fichero original ({path})")
-    else:
-        # Con el texto reconocido por OCR con el que se indexó (no se vuelve a pedir).
-        recognized = indexed_ocr_text(document)
-        try:
+    key = document_key(document)
+    files = files or build_file_store(settings)
+    # Con el texto reconocido por OCR con el que se indexó (no se vuelve a pedir).
+    recognized = indexed_ocr_text(document)
+    sections = None
+    try:
+        async with files.local_copy(key) as path:
             sections = await asyncio.to_thread(
                 parse_document, path, DocumentKind(document.kind), allow_empty=bool(recognized)
             )
-            sections = with_recognized_text(sections, recognized)
-        except ParseError as exc:
-            report.problems.append(f"No se puede leer el original: {exc}")
-        else:
-            expected = build_chunks(sections, config.indexing, document.kind)
-            report.expected_chunks = len(expected)
-            stored_texts = [chunk.text for chunk in stored]
-            if stored_texts != [chunk.text for chunk in expected]:
-                report.problems.append(
-                    f"El texto indexado no coincide con el del original ({len(expected)} "
-                    f"fragmentos esperados): el índice está desactualizado o cambió el troceado "
-                    f"o el preprocesado"
-                )
+    except FileNotFoundError:
+        report.problems.append(f"No se encuentra el fichero original ({key})")
+    except ParseError as exc:
+        report.problems.append(f"No se puede leer el original: {exc}")
+    if sections is not None:
+        sections = with_recognized_text(sections, recognized)
+        expected = build_chunks(sections, config.indexing, document.kind)
+        report.expected_chunks = len(expected)
+        stored_texts = [chunk.text for chunk in stored]
+        if stored_texts != [chunk.text for chunk in expected]:
+            report.problems.append(
+                f"El texto indexado no coincide con el del original ({len(expected)} "
+                f"fragmentos esperados): el índice está desactualizado o cambió el troceado "
+                f"o el preprocesado"
+            )
 
     toc = [chunk.chunk_index for chunk in stored if chunk.toc or looks_like_toc(chunk.text)]
     if toc:

@@ -23,7 +23,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import Settings, get_settings
 from app.db.session import build_engine, build_sessionmaker
-from app.services.uploads import UploadsReport, remove_files, scan_uploads
+from app.services.backends import build_file_store
+from app.services.files import FileStoreError
+from app.services.uploads import UploadsReport, remove_removable, scan_uploads
 
 
 def print_report(report: UploadsReport, out: TextIO) -> None:
@@ -36,8 +38,8 @@ def print_report(report: UploadsReport, out: TextIO) -> None:
             print(f"  {path.name}", file=out)
     if report.orphans:
         print(f"Ficheros que no son de ningún documento ({len(report.orphans)}):", file=out)
-        for path in report.orphans:
-            print(f"  {path.name}", file=out)
+        for key in report.orphans:
+            print(f"  {key}", file=out)
     if report.missing:
         print(f"Documentos sin su original ({len(report.missing)}):", file=out)
         for document_id, filename in report.missing:
@@ -46,13 +48,14 @@ def print_report(report: UploadsReport, out: TextIO) -> None:
 
 async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
     engine = build_engine(settings.resolved_database_url)
+    files = build_file_store(settings)
     try:
-        report = await scan_uploads(build_sessionmaker(engine), settings)
+        report = await scan_uploads(build_sessionmaker(engine), settings, files)
     finally:
         await engine.dispose()
     print_report(report, out)
     if args.fix and report.removable:
-        removed = await remove_files(report.removable)
+        removed = await remove_removable(report, files)
         print(f"\nBorrados {removed} ficheros.", file=out)
         return 2 if report.missing else 0
     return 0 if report.ok else 2
@@ -78,7 +81,7 @@ def main(
     args = build_parser().parse_args(argv)
     try:
         return asyncio.run(run(args, settings or get_settings(), out or sys.stdout))
-    except (OSError, SQLAlchemyError) as exc:
+    except (OSError, SQLAlchemyError, FileStoreError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

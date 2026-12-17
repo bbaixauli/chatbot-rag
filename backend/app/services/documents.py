@@ -20,7 +20,9 @@ from app.core.config import Settings
 from app.core.runtime_config import ConfigSource, IndexingConfig, RuntimeConfig
 from app.db.models import Category, Document, DocumentKind, DocumentStatus, utcnow
 from app.services.archives import ArchiveError, MemberReader, members, open_archive
+from app.services.backends import build_file_store
 from app.services.embeddings import EmbeddingError, Embeddings
+from app.services.files import FileStore, FileStoreError, document_key
 from app.services.ingestion.chunker import Chunk
 from app.services.ingestion.parsers import (
     IMAGE_NEEDS_OCR,
@@ -172,13 +174,6 @@ async def _content(download: Download) -> tuple[DocumentKind, str, bytes, str | 
     return kind, name, body, await asyncio.to_thread(page_title, html)
 
 
-def document_file_path(settings: Settings, document: Document) -> Path:
-    """Ruta del original en disco (nombrado por id para evitar colisiones). De las páginas
-    web se guarda su contenido limpio, en Markdown."""
-    suffix = ".md" if document.kind == DocumentKind.WEB else Path(document.filename).suffix
-    return settings.uploads_dir / f"{document.id}{suffix.lower()}"
-
-
 def safe_filename(filename: str) -> str:
     """Nombre visible del fichero sin rutas ni caracteres de control."""
     name = Path(filename.replace("\\", "/")).name
@@ -187,7 +182,7 @@ def safe_filename(filename: str) -> str:
 
 
 class DocumentService:
-    """Orquesta almacenamiento en disco, base de datos e índice vectorial."""
+    """Orquesta el almacenamiento de los originales, la base de datos y el índice vectorial."""
 
     def __init__(
         self,
@@ -199,8 +194,11 @@ class DocumentService:
         config: ConfigSource,
         fetcher: WebFetcher | None = None,
         transcriber: Callable[[RuntimeConfig], Transcriber] = build_transcriber,
+        files: FileStore | None = None,
     ) -> None:
         self._sessionmaker = sessionmaker
+        # Originales de los documentos (#150); por defecto, en disco.
+        self.files = files or build_file_store(settings)
         # Modelo del OCR (#142) según la configuración vigente; se puede sustituir (tests).
         self.transcriber = transcriber
         # Descargas por dirección web; se puede sustituir (tests).
@@ -216,8 +214,11 @@ class DocumentService:
         tasks.register(REFRESH_DOCUMENT, self.refresh)
 
     def file_path(self, document: Document) -> Path:
-        """Ruta del original en disco (nombrado por id para evitar colisiones)."""
-        return document_file_path(self._settings, document)
+        """Ruta en disco del original. Solo con un almacenamiento en disco (tests)."""
+        path = self.files.local_path(document_key(document))
+        if path is None:
+            raise FileStoreError("Los originales no se guardan en disco")
+        return path
 
     async def upload(
         self,
@@ -407,7 +408,7 @@ class DocumentService:
         self, document_id: str, download: Download, body: bytes, digest: str
     ) -> None:
         """Sustituye el contenido de un documento web y programa su reindexación."""
-        uploads = self._settings.uploads_dir
+        uploads = self._settings.staging_dir
         uploads.mkdir(parents=True, exist_ok=True)
         temp = uploads / f"{REFRESH_TEMP}{uuid.uuid4()}"
         try:
@@ -448,7 +449,7 @@ class DocumentService:
                     await session.rollback()
                     await self._duplicate_content(document_id, digest, now)
                     return
-                temp.replace(self.file_path(document))
+                await self.files.put(document_key(document), temp)
                 await session.commit()
                 requested_at = document.updated_at
         finally:
@@ -493,7 +494,7 @@ class DocumentService:
         se toma de los metadatos del fichero."""
         if kind is DocumentKind.IMAGE and ocr_model(self._config.current) is None:
             raise UploadError(IMAGE_NEEDS_OCR)
-        uploads = self._settings.uploads_dir
+        uploads = self._settings.staging_dir
         uploads.mkdir(parents=True, exist_ok=True)
         temp = uploads / f"{UPLOAD_TEMP}{uuid.uuid4()}"
         try:
@@ -544,13 +545,13 @@ class DocumentService:
                     if existing is None:
                         raise
                     return UploadResult(existing, duplicate=True)
-                path = self.file_path(document)
-                temp.replace(path)
+                key = document_key(document)
+                await self.files.put(key, temp)
                 try:
                     await session.commit()
                 except BaseException:
                     # Sin fila, el original quedaría huérfano (#149).
-                    path.unlink(missing_ok=True)
+                    await self.files.delete(key)
                     raise
         finally:
             temp.unlink(missing_ok=True)
@@ -573,7 +574,7 @@ class DocumentService:
         El ZIP no se conserva ni tiene límite de tamaño propio: el límite de subida se
         aplica a cada fichero. Lanza `UploadError` si el ZIP no se puede leer o está vacío.
         """
-        uploads = self._settings.uploads_dir
+        uploads = self._settings.staging_dir
         uploads.mkdir(parents=True, exist_ok=True)
         temp = uploads / f"{ARCHIVE_TEMP}{uuid.uuid4()}"
         try:
@@ -669,6 +670,14 @@ class DocumentService:
             )
         return updated_at is not None and _as_utc(updated_at) == claim
 
+    async def _remove_original(self, key: str) -> None:
+        """Borra el original; si el almacenamiento no responde, el documento ya está borrado
+        igualmente (lo que quede lo encuentra `python -m app.storage check`)."""
+        try:
+            await self.files.delete(key)
+        except (FileStoreError, OSError):
+            logger.warning("No se pudo borrar el original %s", key, exc_info=True)
+
     async def _remove_chunks(self, store: VectorStore, document_id: str) -> None:
         """Quita el documento del índice; si no responde, el trabajo termina igualmente."""
         try:
@@ -690,8 +699,8 @@ class DocumentService:
             # tras vaciarlo).
             indexed_before = document.chunk_count > 0
             await session.commit()
-            path, kind, filename, title = (
-                self.file_path(document),
+            file_key, kind, filename, title = (
+                document_key(document),
                 DocumentKind(document.kind),
                 document.filename,
                 document.title,
@@ -725,15 +734,21 @@ class DocumentService:
         okey = ocr_key(sha256, recognizer, config.ocr.dpi) if recognizer else None
         ocr: OcrResult | None = None
         try:
-            sections = await asyncio.to_thread(parse_document, path, kind, allow_empty=True)
-            ocr = await apply_ocr(
-                config,
-                path,
-                kind,
-                sections,
-                self.transcriber(config) if recognizer else FakeTranscriber(),
-                stored_ocr if stored_ocr_key == okey else None,
-            )
+            try:
+                original = self.files.local_copy(file_key)
+                async with original as path:
+                    sections = await asyncio.to_thread(parse_document, path, kind, allow_empty=True)
+                    ocr = await apply_ocr(
+                        config,
+                        path,
+                        kind,
+                        sections,
+                        self.transcriber(config) if recognizer else FakeTranscriber(),
+                        stored_ocr if stored_ocr_key == okey else None,
+                    )
+            except FileNotFoundError as exc:
+                # Como si no se pudiera leer: no hay versión que conservar.
+                raise ParseError(f"No se pudo leer el fichero: {exc}") from exc
             if not ocr.sections:
                 raise ParseError(
                     f"{no_text_message(kind)}. {ocr.error}" if ocr.error else no_text_message(kind)
@@ -757,7 +772,7 @@ class DocumentService:
             chunk_count = len(chunks)
         except ParseError as exc:
             error, unreadable = str(exc), True
-        except (EmbeddingError, VectorStoreError) as exc:
+        except (EmbeddingError, VectorStoreError, FileStoreError) as exc:
             error = str(exc)
         except Exception:
             logger.exception("Error inesperado indexando %s", document_id)
@@ -909,7 +924,7 @@ class DocumentService:
 
     async def delete_many(self, document_ids: Collection[str]) -> int:
         """Borra varios documentos (#139): de la base de datos en una transacción y después
-        del índice y del disco."""
+        del índice y del almacenamiento de los originales."""
         async with self._sessionmaker() as session:
             documents = list(
                 await session.scalars(select(Document).where(Document.id.in_(list(document_ids))))
@@ -918,16 +933,16 @@ class DocumentService:
                 (
                     document.id,
                     self._store.for_chatbot(document.chatbot_id),
-                    self.file_path(document),
+                    document_key(document),
                 )
                 for document in documents
             ]
             for document in documents:
                 await session.delete(document)
             await session.commit()
-        for document_id, store, path in removed:
+        for document_id, store, key in removed:
             await self._remove_chunks(store, document_id)
-            path.unlink(missing_ok=True)
+            await self._remove_original(key)
         return len(removed)
 
     async def delete(self, document_id: str) -> bool:
@@ -935,14 +950,14 @@ class DocumentService:
             document = await session.get(Document, document_id)
             if document is None:
                 return False
-            path = self.file_path(document)
+            key = document_key(document)
             store = self._store.for_chatbot(document.chatbot_id)
             await session.delete(document)
             await session.commit()
         # Como `delete_many`: aunque el índice no responda, el documento ya está borrado y su
         # original también se borra (#149).
         await self._remove_chunks(store, document_id)
-        path.unlink(missing_ok=True)
+        await self._remove_original(key)
         return True
 
     async def reindex(self, document_id: str) -> Document | None:

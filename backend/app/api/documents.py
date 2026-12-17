@@ -18,6 +18,7 @@ from app.api.schemas import PublicDocumentOut
 from app.core.auth import AdminDep
 from app.db.models import Category, Document, DocumentKind, DocumentStatus
 from app.services.documents import DocumentService, UploadError, is_archive
+from app.services.files import document_key
 from app.services.web import MAX_URL_LENGTH
 
 logger = logging.getLogger(__name__)
@@ -423,14 +424,12 @@ async def download_document(document_id: str, _: AdminDep, service: DocumentsDep
     """Descarga el original (siempre como adjunto: nunca se renderiza el HTML subido). De
     las páginas web, su contenido limpio en Markdown."""
     document = await _get_or_404(service, document_id)
-    path = service.file_path(document)
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "El fichero original no está disponible")
     filename = document.filename
     if document.kind == DocumentKind.WEB:
         filename = f"{PurePosixPath(filename).stem}.md"
-    return FileResponse(
-        path,
+    return await original_response(
+        service,
+        document,
         filename=filename,
         media_type="application/octet-stream",
         content_disposition_type="attachment",
@@ -521,9 +520,6 @@ async def view_document(
 async def document_file_response(service: DocumentService, document_id: str) -> FileResponse:
     """Respuesta con el original de un documento (también la usan los enlaces del widget)."""
     document = await _get_or_404(service, document_id)
-    path = service.file_path(document)
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "El fichero original no está disponible")
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"}
     if document.kind == "html":
         headers["Content-Security-Policy"] = HTML_SANDBOX_CSP
@@ -533,10 +529,34 @@ async def document_file_response(service: DocumentService, document_id: str) -> 
     else:
         inline = document.kind in _INLINE_TYPES
         media_type = _INLINE_TYPES.get(document.kind) or _DOWNLOAD_TYPES[document.kind]
-    return FileResponse(
-        path,
+    return await original_response(
+        service,
+        document,
         filename=document.filename,
         media_type=media_type,
         content_disposition_type="inline" if inline else "attachment",
+        headers=headers,
+    )
+
+
+async def original_response(
+    service: DocumentService,
+    document: Document,
+    *,
+    filename: str,
+    media_type: str,
+    content_disposition_type: Literal["inline", "attachment"],
+    headers: dict[str, str],
+) -> FileResponse:
+    """El original de un documento, desde su almacenamiento (#150). 404 si no está."""
+    key = document_key(document)
+    path = service.files.local_path(key)
+    if path is None or not await service.files.exists(key):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "El fichero original no está disponible")
+    return FileResponse(
+        path,
+        filename=filename,
+        media_type=media_type,
+        content_disposition_type=content_disposition_type,
         headers=headers,
     )

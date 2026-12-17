@@ -331,8 +331,15 @@ class Settings(BaseSettings):
 
     @property
     def uploads_dir(self) -> Path:
-        """Carpeta donde se guardan los ficheros originales subidos."""
+        """Carpeta donde se guardan los ficheros originales subidos (almacenamiento local,
+        `LocalFileStore`)."""
         return self.data_dir / "uploads"
+
+    @property
+    def staging_dir(self) -> Path:
+        """Carpeta de los temporales de las subidas. Es la de los originales: guardar uno
+        es renombrarlo, sin copiarlo (#150)."""
+        return self.uploads_dir
 
     @property
     def vector_dir(self) -> Path:
