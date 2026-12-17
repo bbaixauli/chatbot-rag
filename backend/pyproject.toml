@@ -40,6 +40,9 @@ escalado = [
     "arq>=0.26",
     "qdrant-client>=1.15",
 ]
+s3 = [
+    "boto3>=1.40",
+]
 
 [tool.uv]
 package = false
@@ -67,7 +70,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["alembic/"]
 
 [[tool.mypy.overrides]]
-module = ["sentence_transformers.*", "ldap3.*", "openpyxl.*", "odf.*"]
+module = ["sentence_transformers.*", "ldap3.*", "openpyxl.*", "odf.*", "boto3.*", "botocore.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -97,6 +100,7 @@ fail_under = 85
 [dependency-groups]
 dev = [
     "arq>=0.26",
+    "boto3>=1.40",
     "httpx>=0.28.1",
     "mypy>=2.4.1",
     "pytest>=9.2.0",

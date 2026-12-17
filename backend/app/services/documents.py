@@ -22,7 +22,14 @@ from app.db.models import Category, Document, DocumentKind, DocumentStatus, utcn
 from app.services.archives import ArchiveError, MemberReader, members, open_archive
 from app.services.backends import build_file_store
 from app.services.embeddings import EmbeddingError, Embeddings
-from app.services.files import FileStore, FileStoreError, document_key
+from app.services.files import (
+    ARCHIVE_TEMP,
+    REFRESH_TEMP,
+    UPLOAD_TEMP,
+    FileStore,
+    FileStoreError,
+    document_key,
+)
 from app.services.ingestion.chunker import Chunk
 from app.services.ingestion.parsers import (
     IMAGE_NEEDS_OCR,
@@ -67,11 +74,6 @@ from app.services.web import (
 logger = logging.getLogger(__name__)
 
 READ_CHUNK_BYTES = 1024 * 1024
-# Prefijos de los temporales de las subidas en la carpeta de originales (ver `uploads.py`).
-UPLOAD_TEMP = ".subida-"
-ARCHIVE_TEMP = ".zip-"
-REFRESH_TEMP = ".actualizacion-"
-TEMP_PREFIXES = (UPLOAD_TEMP, ARCHIVE_TEMP, REFRESH_TEMP)
 MAX_FILENAME_LENGTH = 255
 
 

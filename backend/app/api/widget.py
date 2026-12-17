@@ -311,8 +311,9 @@ async def view_widget_document(
     signer: SignerDep,
     db: DbSession,
     config: RuntimeConfigDep,
+    request: Request,
     t: Annotated[str, Query(max_length=500)] = "",
-) -> FileResponse:
+) -> Response:
     """Original de una fuente citada en el widget. Se abre en una pestaña nueva (sin el
     origen de la web anfitriona ni sesión): lo autoriza la firma del enlace, mientras se pueda
     usar el widget del chatbot del documento."""
@@ -322,7 +323,7 @@ async def view_widget_document(
     if document is None:
         raise document_not_found()
     await _check_usable(db, config, await db.get_one(Chatbot, document.chatbot_id))
-    return await document_file_response(service, document_id)
+    return await document_file_response(service, document_id, request.headers.get("range"))
 
 
 # --- Administración ---

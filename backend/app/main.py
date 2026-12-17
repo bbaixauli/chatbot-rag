@@ -40,6 +40,7 @@ from app.services.backends import (
 )
 from app.services.documents import DocumentService
 from app.services.embeddings import ConfigurableEmbeddings
+from app.services.files import FileStoreError
 from app.services.health import HealthChecker
 from app.services.llm import ConfigurableLLM
 from app.services.rag import Retriever
@@ -96,6 +97,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config,
             files=build_file_store(settings),
         )
+        try:
+            # Crea el bucket de S3 si no existe (#151). Si no responde, la aplicación arranca
+            # igualmente: las subidas y los enlaces a los originales darán el error.
+            await app.state.documents.files.prepare()
+        except FileStoreError as exc:
+            logger.error("%s", exc)
         try:
             resumed = await app.state.documents.resume_pending()
             if resumed:
