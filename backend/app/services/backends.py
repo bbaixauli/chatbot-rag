@@ -1,8 +1,15 @@
-"""Construcción del índice vectorial y del ejecutor de tareas según la configuración."""
+"""Construcción del índice vectorial, del ejecutor de tareas y del almacenamiento de los
+originales según la configuración."""
 
 from app.core.config import Settings
+from app.services.files import FileStore, LocalFileStore
 from app.services.tasks import InProcessTaskRunner, TaskRunner
 from app.services.vectorstore import ChromaVectorStore, VectorStore
+
+
+def build_file_store(settings: Settings) -> FileStore:
+    """Originales en disco, en `uploads_dir` (#150)."""
+    return LocalFileStore(settings.uploads_dir)
 
 
 def build_vector_store(settings: Settings) -> VectorStore:

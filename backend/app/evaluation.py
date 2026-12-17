@@ -34,10 +34,11 @@ from app.core.config import Settings, get_settings
 from app.core.runtime_config import IndexingConfig
 from app.db.models import Category, Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
+from app.services.backends import build_file_store
 from app.services.chatbots import ChatbotNotFoundError, chatbot_id_for
 from app.services.condense import condense_question
-from app.services.documents import document_file_path
 from app.services.embeddings import Embeddings, build_embeddings
+from app.services.files import FileStore, document_key
 from app.services.ingestion.parsers import ParseError, kind_for_filename, parse_document
 from app.services.ingestion.preprocess import (
     build_chunks,
@@ -126,10 +127,12 @@ def documents_from_folder(folder: Path) -> list[SourceDocument]:
 
 
 async def documents_from_app(
-    settings: Settings, chatbot: str | None = None
+    settings: Settings, chatbot: str | None = None, files: FileStore | None = None
 ) -> list[SourceDocument]:
     """Documentos indexados de un chatbot (por su identificador; sin indicarlo, el
-    predeterminado) (base de datos y carpeta de subidas)."""
+    predeterminado) (base de datos y almacenamiento de los originales: por defecto, el de la
+    configuración)."""
+    files = files or build_file_store(settings)
     engine = build_engine(settings.resolved_database_url)
     try:
         async with build_sessionmaker(engine)() as session:
@@ -144,8 +147,9 @@ async def documents_from_app(
             )
             documents = []
             for row, category in rows.all():
-                path = document_file_path(settings, row)
-                if path.is_file():
+                key = document_key(row)
+                path = files.local_path(key)
+                if path is not None and await files.exists(key):
                     documents.append(
                         SourceDocument(
                             path,

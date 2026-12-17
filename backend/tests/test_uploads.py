@@ -125,17 +125,17 @@ async def test_scan_classifies_temps_orphans_and_missing_originals(
     # Recién renombrado, a falta del `commit`: todavía no es huérfano.
     write(uploads / "recien-subido.pdf", old=False)
 
-    report = await scan_uploads(app.state.sessionmaker, settings)
+    report = await scan_uploads(app.state.sessionmaker, settings, app.state.documents.files)
 
     assert names(report.stale_temps) == [".actualizacion-viejo", ".subida-viejo", ".zip-viejo"]
-    assert names(report.orphans) == ["huerfano.pdf"]
+    assert report.orphans == ["huerfano.pdf"]
     assert report.missing == [(lost["id"], "perdido.md")]
     assert (uploads / f"{kept['id']}.md").exists()
     assert not report.ok
 
 
 async def test_scan_without_uploads_folder(app: FastAPI, settings: Settings) -> None:
-    report = await scan_uploads(app.state.sessionmaker, settings)
+    report = await scan_uploads(app.state.sessionmaker, settings, app.state.documents.files)
 
     assert report.ok
 
@@ -148,7 +148,7 @@ async def test_clean_on_startup_removes_only_stale_temps(
     recent = write(uploads / ".subida-en-curso", old=False)
     orphan = write(uploads / "huerfano.pdf", old=True)
 
-    await clean_on_startup(app.state.sessionmaker, settings)
+    await clean_on_startup(app.state.sessionmaker, settings, app.state.documents.files)
 
     assert sorted(names(list(uploads.iterdir()))) == [recent.name, orphan.name]
     assert "app.storage check" in caplog.text
@@ -162,7 +162,7 @@ async def test_clean_on_startup_does_not_stop_the_app(
 
     monkeypatch.setattr("app.services.uploads.scan_uploads", failing_scan)
 
-    report = await clean_on_startup(app.state.sessionmaker, settings)
+    report = await clean_on_startup(app.state.sessionmaker, settings, app.state.documents.files)
 
     assert report.ok
 
