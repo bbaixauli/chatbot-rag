@@ -30,7 +30,7 @@ from app.core.logging import RequestContextMiddleware, configure_logging
 from app.core.rate_limit import RateLimiter
 from app.core.widget_cors import WidgetCorsMiddleware
 from app.db.session import DATABASE_NOT_READY, build_engine, build_sessionmaker
-from app.services import audit, dashboard, web_refresh
+from app.services import audit, dashboard, uploads, web_refresh
 from app.services.audit import AuditDeps
 from app.services.backends import build_task_runner, build_vector_store, close_vector_store
 from app.services.documents import DocumentService
@@ -95,6 +95,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if resumed:
                 logger.info("Reanudada la indexación de %d documentos", resumed)
             await dashboard.initialize(app.state.sessionmaker)
+            # Temporales de subidas que no terminaron (p. ej. un reinicio a mitad, #149).
+            await uploads.clean_on_startup(app.state.sessionmaker, settings)
         except DATABASE_NOT_READY:
             logger.warning("No se pudo consultar la BD al arrancar: ¿falta `alembic upgrade head`?")
         app.state.audit = AuditDeps(app.state.sessionmaker, config, settings)

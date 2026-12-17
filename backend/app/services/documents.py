@@ -65,6 +65,11 @@ from app.services.web import (
 logger = logging.getLogger(__name__)
 
 READ_CHUNK_BYTES = 1024 * 1024
+# Prefijos de los temporales de las subidas en la carpeta de originales (ver `uploads.py`).
+UPLOAD_TEMP = ".subida-"
+ARCHIVE_TEMP = ".zip-"
+REFRESH_TEMP = ".actualizacion-"
+TEMP_PREFIXES = (UPLOAD_TEMP, ARCHIVE_TEMP, REFRESH_TEMP)
 MAX_FILENAME_LENGTH = 255
 
 
@@ -404,7 +409,7 @@ class DocumentService:
         """Sustituye el contenido de un documento web y programa su reindexación."""
         uploads = self._settings.uploads_dir
         uploads.mkdir(parents=True, exist_ok=True)
-        temp = uploads / f".actualizacion-{uuid.uuid4()}"
+        temp = uploads / f"{REFRESH_TEMP}{uuid.uuid4()}"
         try:
             await asyncio.to_thread(temp.write_bytes, body)
             async with self._sessionmaker() as session:
@@ -490,7 +495,7 @@ class DocumentService:
             raise UploadError(IMAGE_NEEDS_OCR)
         uploads = self._settings.uploads_dir
         uploads.mkdir(parents=True, exist_ok=True)
-        temp = uploads / f".subida-{uuid.uuid4()}"
+        temp = uploads / f"{UPLOAD_TEMP}{uuid.uuid4()}"
         try:
             digest, size = await self._write(content, temp)
             if size == 0:
@@ -539,8 +544,14 @@ class DocumentService:
                     if existing is None:
                         raise
                     return UploadResult(existing, duplicate=True)
-                temp.replace(self.file_path(document))
-                await session.commit()
+                path = self.file_path(document)
+                temp.replace(path)
+                try:
+                    await session.commit()
+                except BaseException:
+                    # Sin fila, el original quedaría huérfano (#149).
+                    path.unlink(missing_ok=True)
+                    raise
         finally:
             temp.unlink(missing_ok=True)
 
@@ -564,7 +575,7 @@ class DocumentService:
         """
         uploads = self._settings.uploads_dir
         uploads.mkdir(parents=True, exist_ok=True)
-        temp = uploads / f".zip-{uuid.uuid4()}"
+        temp = uploads / f"{ARCHIVE_TEMP}{uuid.uuid4()}"
         try:
             await self._write(content, temp, limited=False)
             try:
@@ -626,7 +637,8 @@ class DocumentService:
                 if limit is not None and size > limit:
                     raise UploadError(f"El fichero supera el tamaño máximo ({max_mb} MB)")
                 sha.update(chunk)
-                out.write(chunk)
+                # Fuera del bucle de eventos: varias subidas grandes no bloquean la API.
+                await asyncio.to_thread(out.write, chunk)
         return sha.hexdigest(), size
 
     async def _schedule(self, document_id: str, requested_at: datetime) -> None:
@@ -927,7 +939,9 @@ class DocumentService:
             store = self._store.for_chatbot(document.chatbot_id)
             await session.delete(document)
             await session.commit()
-        await store.delete_document(document_id)
+        # Como `delete_many`: aunque el índice no responda, el documento ya está borrado y su
+        # original también se borra (#149).
+        await self._remove_chunks(store, document_id)
         path.unlink(missing_ok=True)
         return True
 
