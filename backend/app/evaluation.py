@@ -83,6 +83,8 @@ class EvaluationCase(BaseModel):
     esperado: list[ExpectedSource] = []
     # Preguntas anteriores del usuario, para evaluar la reformulación (--condensar).
     historial: list[str] = []
+    # Comentario para quien revisa el conjunto (p. ej. el de `app.eval_export`); no se usa.
+    nota: str | None = None
 
 
 class EvaluationDataset(BaseModel):
