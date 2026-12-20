@@ -7,6 +7,14 @@ test.describe.configure({ mode: 'serial' })
 
 const section = (page: Page, name: string) => page.getByRole('region', { name })
 
+/** Abre un apartado de la configuración (#160). */
+async function openSection(page: Page, name: string) {
+  await page
+    .getByRole('navigation', { name: 'Apartados de la configuración' })
+    .getByRole('link', { name })
+    .click()
+}
+
 async function login(page: Page) {
   await page.goto('/admin/config')
   await page.getByLabel('Usuario').fill('admin')
@@ -40,6 +48,8 @@ test('prueba la conexión con los modelos configurados', async ({ page }) => {
 
 test('un límite guardado se aplica de inmediato en otras pantallas', async ({ page }) => {
   await login(page)
+  await openSection(page, 'Búsqueda y conversación')
+  await expect(page).toHaveURL(/\/admin\/config\/busqueda$/)
   const chat = section(page, 'Conversación')
   const limit = chat.getByLabel('Longitud máxima del mensaje inicial')
 
@@ -64,6 +74,7 @@ test('un límite guardado se aplica de inmediato en otras pantallas', async ({ p
 
 test('valida los valores antes de guardar', async ({ page }) => {
   await login(page)
+  await openSection(page, 'Búsqueda y conversación')
   const rag = section(page, 'Recuperación')
 
   await rag.getByLabel('Puntuación mínima (0-1)').fill('2')
@@ -75,6 +86,7 @@ test('valida los valores antes de guardar', async ({ page }) => {
 
 test('no activa LDAP si el directorio no responde', async ({ page }) => {
   await login(page)
+  await openSection(page, 'Acceso y seguridad')
   const users = section(page, 'Usuarios')
 
   await users.getByLabel('Acceso al chat').selectOption('ldap')

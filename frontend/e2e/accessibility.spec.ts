@@ -64,18 +64,23 @@ for (const viewport of WIDTHS) {
       await expectNoHorizontalScroll(page)
 
       await adminLogin(page)
-      for (const [path, heading] of [
+      for (const [path, heading, title] of [
         ['/admin/dashboard', 'Cuadro de mando'],
         ['/admin/prompt', 'Prompt de sistema'],
         ['/admin/documents', 'Documentos'],
         ['/admin/chat', 'Mensaje inicial del chat'],
         ['/admin/appearance', 'Apariencia'],
-        ['/admin/config', 'Configuración'],
+        // La configuración, por apartados (#160): el título indica el apartado.
+        ['/admin/config', 'Configuración', 'Inteligencia artificial · Configuración'],
+        ['/admin/config/documentos', 'Configuración', 'Documentos · Configuración'],
+        ['/admin/config/busqueda', 'Configuración', 'Búsqueda y conversación · Configuración'],
+        ['/admin/config/acceso', 'Configuración', 'Acceso y seguridad · Configuración'],
+        ['/admin/config/auditoria', 'Configuración', 'Auditoría · Configuración'],
         ['/admin/widget', 'Widget para otras webs'],
       ]) {
         await page.goto(path)
         await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
-        await expect(page).toHaveTitle(`${heading} – Chatbot RAG`)
+        await expect(page).toHaveTitle(`${title ?? heading} – Chatbot RAG`)
         await expectAccessible(page)
         await expectNoHorizontalScroll(page)
       }

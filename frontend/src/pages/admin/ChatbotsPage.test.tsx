@@ -159,6 +159,39 @@ describe('Chatbot elegido', () => {
   const prompt = (content: string) => () =>
     jsonResponse({ content, version_id: null, updated_at: null, is_default: true })
 
+  it('el menú agrupa las secciones y el selector solo cambia las del chatbot (#160)', async () => {
+    api({ 'GET /admin/dashboard/*': () => jsonResponse({}) }, two)
+    renderApp('/admin/chatbots')
+    const nav = await screen.findByRole('navigation', { name: 'Administración' })
+    const group = (name: string) =>
+      [...within(nav).getByRole('list', { name }).querySelectorAll('a')].map((a) =>
+        a.textContent?.trim(),
+      )
+    await waitFor(() =>
+      expect(group('Chatbot')).toEqual([
+        'Prompt de sistema',
+        'Documentos',
+        'Mensaje inicial',
+        'Widget',
+      ]),
+    )
+    expect(group('Supervisión')).toEqual(['Cuadro de mando'])
+    expect(group('Aplicación')).toEqual(['Chatbots', 'Apariencia', 'Configuración'])
+    // El selector está en el menú, junto al grupo del chatbot.
+    await userEvent.selectOptions(
+      await within(nav).findByRole('combobox', { name: 'Chatbot que se administra' }),
+      'rrhh',
+    )
+    expect(within(nav).getByRole('link', { name: 'Documentos' })).toHaveAttribute(
+      'href',
+      '/admin/documents?chatbot=rrhh',
+    )
+    expect(within(nav).getByRole('link', { name: 'Apariencia' })).toHaveAttribute(
+      'href',
+      '/admin/appearance',
+    )
+  })
+
   it('con un solo chatbot no hay selector', async () => {
     const mock = api({
       'GET /admin/prompt': prompt('Uno'),
@@ -167,7 +200,7 @@ describe('Chatbot elegido', () => {
     renderApp('/admin/prompt')
     expect(await screen.findByDisplayValue('Uno')).toBeVisible()
     await waitFor(() => expect(called(mock, '/admin/chatbots')).toBe(true))
-    expect(screen.queryByLabelText('Chatbot')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Chatbot que se administra' })).toBeNull()
   })
 
   it('al cambiar de chatbot se edita el suyo y se conserva al navegar', async () => {
@@ -184,7 +217,7 @@ describe('Chatbot elegido', () => {
     renderApp('/admin/prompt')
     // Lo escrito sin guardar no pasa al otro chatbot.
     await userEvent.type(await screen.findByDisplayValue('El general'), ' (borrador)')
-    await userEvent.selectOptions(await screen.findByLabelText('Chatbot'), 'rrhh')
+    await userEvent.selectOptions(await screen.findByLabelText('Chatbot que se administra'), 'rrhh')
     const editor = await screen.findByDisplayValue('El de RRHH')
     expect(screen.getByRole('option', { name: 'Título rrhh (desactivado)' })).toBeInTheDocument()
     await userEvent.type(editor, '!')
@@ -201,7 +234,7 @@ describe('Chatbot elegido', () => {
       'href',
       '/admin/config',
     )
-    await userEvent.selectOptions(screen.getByLabelText('Chatbot'), '')
+    await userEvent.selectOptions(screen.getByLabelText('Chatbot que se administra'), '')
     expect(await screen.findByDisplayValue('El general')).toBeVisible()
   })
 
@@ -247,7 +280,10 @@ describe('Chatbot elegido', () => {
     renderApp('/admin/dashboard?from=2026-01-01&to=2026-01-02')
     const base = '/admin/dashboard/summary?from=2026-01-01&to=2026-01-02'
     await waitFor(() => expect(called(mock, base)).toBe(true))
-    await userEvent.selectOptions(await screen.findByLabelText('Chatbot'), 'general')
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: 'Chatbot' }),
+      'general',
+    )
     await waitFor(() => expect(called(mock, `${base}&chatbot=general`)).toBe(true))
   })
 
@@ -270,7 +306,7 @@ describe('Chatbot elegido', () => {
       two,
     )
     const view = renderApp('/admin/audit')
-    await userEvent.selectOptions(await screen.findByLabelText('Chatbot'), 'rrhh')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Chatbot' }), 'rrhh')
     await waitFor(() =>
       expect(
         mock.mock.calls.some(([url]) => /audit\/alerts\?.*chatbot=rrhh/.test(String(url))),
@@ -278,7 +314,7 @@ describe('Chatbot elegido', () => {
     )
     view.unmount()
     renderApp('/admin/audit?vista=log')
-    await userEvent.selectOptions(await screen.findByLabelText('Chatbot'), 'rrhh')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Chatbot' }), 'rrhh')
     await userEvent.click(screen.getByRole('button', { name: 'Buscar' }))
     await waitFor(() =>
       expect(mock.mock.calls.some(([url]) => /audit\/log\?.*chatbot=rrhh/.test(String(url)))).toBe(
