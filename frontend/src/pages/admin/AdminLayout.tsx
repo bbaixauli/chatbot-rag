@@ -135,7 +135,8 @@ export function AdminLayout() {
           .filter((group) => group.items.length)
           .map((group) => (
             <div key={group.id} className="flex flex-col gap-1 md:min-w-0">
-              <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-3">
+              {/* Misma altura que el selector de chatbot: las etiquetas de los grupos quedan alineadas. */}
+              <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 px-3">
                 <span
                   id={`${ADMIN_NAV_ID}-${group.id}`}
                   className="text-xs font-semibold tracking-wide text-texto-secundario uppercase"
