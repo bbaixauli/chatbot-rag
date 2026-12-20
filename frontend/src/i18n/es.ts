@@ -32,6 +32,7 @@ export const t = {
     audit: 'Auditoría',
     config: 'Configuración',
     widget: 'Widget',
+    status: 'Estado',
     groups: {
       supervision: 'Supervisión',
       chatbot: 'Chatbot',
@@ -229,6 +230,77 @@ export const t = {
     showPreview: 'Mostrar el widget en esta página',
     hidePreview: 'Quitar el widget de esta página',
     previewError: 'No se pudo mostrar el widget.',
+  },
+  status: {
+    title: 'Estado de la instalación',
+    description:
+      'Si funcionan los servicios de los que depende el asistente, cómo va la indexación y dónde se guardan los documentos.',
+    loadError: 'No se pudo cargar el estado de la instalación.',
+    ok: 'Todo funciona correctamente.',
+    problems: 'Hay aspectos que revisar (abajo).',
+    refresh: 'Volver a comprobar',
+    checking: 'Comprobando…',
+    testAll: 'Probar todo',
+    testing: 'Probando…',
+    working: 'Funciona',
+    failing: 'No responde',
+    services: {
+      title: 'Servicios',
+      database: 'Base de datos',
+      vector_store: 'Índice de los documentos',
+      embeddings: 'Embeddings',
+      llm: 'Modelo de lenguaje',
+      ocr: 'OCR',
+      users: 'Directorio LDAP',
+      hint: '«Probar todo» envía una pregunta de prueba al modelo y, si están activados, prueba el OCR y el directorio: tarda unos segundos.',
+    },
+    indexing: {
+      title: 'Indexación',
+      documents: 'Documentos',
+      pending: 'Pendientes',
+      processing: 'Indexándose',
+      error: 'Con error',
+      outdated: 'Desactualizados',
+      allChatbots: 'De todos los chatbots.',
+      goToDocuments: 'Ir a Documentos',
+    },
+    storage: {
+      title: 'Almacenamiento',
+      originals: 'Originales de los documentos',
+      local: (path: string) => `En el servidor: ${path}`,
+      s3: (location: string) => `S3: ${location}`,
+      free: 'Espacio libre en la carpeta de datos',
+      freeValue: (free: string, total: string) => `${free} de ${total}`,
+      unknown: 'No disponible',
+      lowDisk: 'Queda poco espacio: la base de datos, el índice o las subidas pueden fallar.',
+      check: 'Revisar los originales',
+      checkHint:
+        'Busca subidas que no terminaron, ficheros que no son de ningún documento y documentos sin su original. Con S3 tiene que listar todo el bucket.',
+      checkOk: 'Los originales están bien.',
+      staleTemps: (n: number) =>
+        n === 1 ? '1 subida que no terminó' : `${n} subidas que no terminaron`,
+      orphans: (n: number) => (n === 1 ? '1 fichero sin documento' : `${n} ficheros sin documento`),
+      missing: (n: number) =>
+        n === 1 ? '1 documento sin su original' : `${n} documentos sin su original`,
+      missingHint: 'Hay que volver a subirlos o eliminarlos en Documentos:',
+      clean: (n: number) =>
+        n === 1 ? 'Borrar 1 fichero abandonado' : `Borrar ${n} ficheros abandonados`,
+      confirmClean: (n: number) =>
+        n === 1
+          ? '¿Borrar el fichero abandonado? No es de ningún documento.'
+          : `¿Borrar los ${n} ficheros abandonados? No son de ningún documento.`,
+      cleaned: (n: number) => (n === 1 ? '1 fichero borrado.' : `${n} ficheros borrados.`),
+    },
+    version: {
+      title: 'Versión',
+      app: 'Aplicación',
+      database: 'Migración de la base de datos',
+      upToDate: (revision: string) => `${revision} (al día)`,
+      behind: (current: string, head: string) =>
+        `${current}, pero esta versión necesita ${head}: aplica las migraciones (alembic upgrade head) y reinicia.`,
+      unknown: 'No se sabe qué migración tiene aplicada (¿se creó la base de datos sin Alembic?).',
+    },
+    actionError: 'No se pudo completar la acción.',
   },
   config: {
     title: 'Configuración',

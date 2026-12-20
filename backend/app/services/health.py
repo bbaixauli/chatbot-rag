@@ -58,16 +58,19 @@ class HealthChecker:
         # Varias peticiones a la vez esperan a la misma comprobación.
         self._lock = asyncio.Lock()
 
-    async def documentation(self) -> DocumentationHealth:
+    async def documentation(self, *, refresh: bool = False) -> DocumentationHealth:
+        """Estado del índice y de los embeddings; con `refresh`, sin usar el guardado (p. ej.
+        la página de estado de la administración, #162)."""
         async with self._lock:
-            if self._result is None or self._clock() - self._checked_at >= self._ttl:
+            result = self._result
+            if refresh or result is None or self._clock() - self._checked_at >= self._ttl:
                 store, embeddings = await asyncio.gather(
                     self._check("índice vectorial", self._store.count),
                     self._check("embeddings", self._embed),
                 )
-                self._result = DocumentationHealth(store, embeddings)
+                result = self._result = DocumentationHealth(store, embeddings)
                 self._checked_at = self._clock()
-            return self._result
+            return result
 
     async def _embed(self) -> None:
         [vector] = await self._embeddings.embed(["comprobación de estado"])

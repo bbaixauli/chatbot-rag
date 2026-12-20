@@ -66,6 +66,7 @@ for (const viewport of WIDTHS) {
       await adminLogin(page)
       for (const [path, heading, title] of [
         ['/admin/dashboard', 'Cuadro de mando'],
+        ['/admin/status', 'Estado de la instalación'],
         ['/admin/prompt', 'Prompt de sistema'],
         ['/admin/documents', 'Documentos'],
         ['/admin/chat', 'Mensaje inicial del chat'],

@@ -31,6 +31,7 @@ import { AppearancePage } from './pages/admin/AppearancePage'
 import { AuditPage } from './pages/admin/AuditPage'
 import { ChatStartPage } from './pages/admin/ChatStartPage'
 import { DashboardPage } from './pages/admin/DashboardPage'
+import { StatusPage } from './pages/admin/StatusPage'
 import { ChatbotsPage } from './pages/admin/ChatbotsPage'
 import { ConfigPage } from './pages/admin/ConfigPage'
 import { DocumentsPage } from './pages/admin/DocumentsPage'
@@ -143,6 +144,7 @@ export function AppRoutes() {
       <Route path="admin" element={<AdminLayout />}>
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
+        <Route path="status" element={<StatusPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="chatbots" element={<ChatbotsPage />} />
         <Route path="prompt" element={<PromptPage />} />

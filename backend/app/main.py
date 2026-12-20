@@ -24,6 +24,7 @@ from app.api import (
 from app.api import audit as audit_api
 from app.api import config as config_api
 from app.api import dashboard as dashboard_api
+from app.api import status as status_api
 from app.core.config import APP_TITLE, Settings, get_settings
 from app.core.ldap_auth import ConfigurableLdap
 from app.core.logging import RequestContextMiddleware, configure_logging
@@ -169,6 +170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         appearance.router,
         appearance.public_router,
         dashboard_api.router,
+        status_api.router,
         audit_api.router,
         widget.public_router,
         widget.router,

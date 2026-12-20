@@ -1384,6 +1384,9 @@ docker compose exec backend python -m app.storage check         # lo lista
 docker compose exec backend python -m app.storage check --fix   # borra temporales y huérfanos
 ```
 
+Lo mismo se puede hacer desde *Administración → Estado → Revisar los originales* (y borrar los
+ficheros abandonados, tras confirmarlo).
+
 Con S3, revisa además los objetos del bucket bajo `CHATBOT_S3_PREFIX` (y falla si no lo
 alcanza). Solo cuenta lo que tiene más de una hora, para no tocar subidas en curso. Los documentos sin
 original no se pueden reindexar: vuelve a subirlos o bórralos desde *Documentos*. Código de

@@ -56,9 +56,14 @@ def _alembic_config(url: URL) -> Config:
     return config
 
 
+def alembic_script() -> ScriptDirectory:
+    """Las migraciones de esta versión de la aplicación."""
+    return ScriptDirectory.from_config(_alembic_config(URL.create("sqlite")))
+
+
 def is_known_revision(revision: str) -> bool:
     """True si la revisión existe en las migraciones de esta versión de la aplicación."""
-    script = ScriptDirectory.from_config(_alembic_config(URL.create("sqlite")))
+    script = alembic_script()
     try:
         return script.get_revision(revision) is not None
     except CommandError:

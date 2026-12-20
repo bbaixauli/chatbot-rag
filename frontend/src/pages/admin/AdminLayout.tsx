@@ -73,6 +73,7 @@ export function AdminLayout() {
       items: [
         ...(isAdmin ? [{ to: '/admin/dashboard', label: t.nav.dashboard }] : []),
         ...(isAuditor ? [{ to: '/admin/audit', label: t.nav.audit }] : []),
+        ...(isAdmin ? [{ to: '/admin/status', label: t.nav.status }] : []),
       ],
     },
     {
