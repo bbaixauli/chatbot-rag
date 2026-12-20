@@ -175,7 +175,7 @@ describe('Chatbot elegido', () => {
         'Widget',
       ]),
     )
-    expect(group('Supervisión')).toEqual(['Cuadro de mando'])
+    expect(group('Supervisión')).toEqual(['Cuadro de mando', 'Estado'])
     expect(group('Aplicación')).toEqual(['Chatbots', 'Apariencia', 'Configuración'])
     // El selector está en el menú, junto al grupo del chatbot.
     await userEvent.selectOptions(

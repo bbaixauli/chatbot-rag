@@ -427,6 +427,21 @@ de las cifras; la tabla diaria y las descargas las indican. No muestra quién pr
 guardan en un registro propio que no se pierde al borrar conversaciones. Las frases que
 indican «sin información» se configuran en la misma página.
 
+### Estado de la instalación
+
+*Administración → Estado* reúne lo que hace falta para saber si la instalación funciona:
+
+- **Servicios**: base de datos, índice de los documentos y embeddings (como `/health`).
+  **Probar todo** envía además una pregunta de prueba al modelo y, si están activados, prueba el
+  OCR y el directorio LDAP (las mismas pruebas que *Configuración*).
+- **Indexación**: documentos pendientes, indexándose, con error y desactualizados, de todos los
+  chatbots.
+- **Almacenamiento**: dónde se guardan los originales (en el servidor o en S3) y el espacio
+  libre de la carpeta de datos, con un aviso si queda menos del 10 %. **Revisar los
+  originales** busca subidas que no terminaron, ficheros sin documento y documentos sin su
+  original (como `python -m app.storage check`) y permite borrar los abandonados.
+- **Versión** de la aplicación y si la base de datos tiene aplicada la última migración.
+
 ### Auditoría
 
 *Administración → Auditoría* reúne los avisos del proceso de revisión (posible uso malicioso,
