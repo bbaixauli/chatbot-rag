@@ -5,9 +5,10 @@ import logging
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
@@ -18,6 +19,7 @@ from app.api.schemas import PublicDocumentOut
 from app.core.auth import AdminDep
 from app.db.models import Category, Document, DocumentKind, DocumentStatus
 from app.services.documents import DocumentService, UploadError, is_archive
+from app.services.files import FileStoreError, document_key
 from app.services.web import MAX_URL_LENGTH
 
 logger = logging.getLogger(__name__)
@@ -419,22 +421,23 @@ async def refresh_document(document_id: str, _: AdminDep, service: DocumentsDep)
 
 
 @router.get("/{document_id}/file", response_class=FileResponse)
-async def download_document(document_id: str, _: AdminDep, service: DocumentsDep) -> FileResponse:
+async def download_document(
+    document_id: str, request: Request, _: AdminDep, service: DocumentsDep
+) -> Response:
     """Descarga el original (siempre como adjunto: nunca se renderiza el HTML subido). De
     las páginas web, su contenido limpio en Markdown."""
     document = await _get_or_404(service, document_id)
-    path = service.file_path(document)
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "El fichero original no está disponible")
     filename = document.filename
     if document.kind == DocumentKind.WEB:
         filename = f"{PurePosixPath(filename).stem}.md"
-    return FileResponse(
-        path,
+    return await original_response(
+        service,
+        document,
         filename=filename,
         media_type="application/octet-stream",
         content_disposition_type="attachment",
         headers={"X-Content-Type-Options": "nosniff"},
+        range_header=request.headers.get("range"),
     )
 
 
@@ -508,22 +511,21 @@ async def list_indexed_documents(db: DbSession, chatbot: ChatbotDep) -> list[Pub
 
 @public_router.get("/{document_id}/file", response_class=FileResponse)
 async def view_document(
-    document_id: str, service: DocumentsDep, db: DbSession, viewer: ViewerDep
-) -> FileResponse:
+    document_id: str, request: Request, service: DocumentsDep, db: DbSession, viewer: ViewerDep
+) -> Response:
     """Muestra el original en el navegador (los PDF admiten `#page=N`); los de Office y
     OpenDocument se descargan. Solo los de chatbots a los que se tiene acceso."""
     document = await service.get(document_id)
     if document is None or not await can_use_id(db, viewer, document.chatbot_id):
         raise document_not_found()
-    return await document_file_response(service, document_id)
+    return await document_file_response(service, document_id, request.headers.get("range"))
 
 
-async def document_file_response(service: DocumentService, document_id: str) -> FileResponse:
+async def document_file_response(
+    service: DocumentService, document_id: str, range_header: str | None = None
+) -> Response:
     """Respuesta con el original de un documento (también la usan los enlaces del widget)."""
     document = await _get_or_404(service, document_id)
-    path = service.file_path(document)
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "El fichero original no está disponible")
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"}
     if document.kind == "html":
         headers["Content-Security-Policy"] = HTML_SANDBOX_CSP
@@ -533,10 +535,101 @@ async def document_file_response(service: DocumentService, document_id: str) -> 
     else:
         inline = document.kind in _INLINE_TYPES
         media_type = _INLINE_TYPES.get(document.kind) or _DOWNLOAD_TYPES[document.kind]
-    return FileResponse(
-        path,
+    return await original_response(
+        service,
+        document,
         filename=document.filename,
         media_type=media_type,
         content_disposition_type="inline" if inline else "attachment",
         headers=headers,
+        range_header=range_header,
     )
+
+
+async def original_response(
+    service: DocumentService,
+    document: Document,
+    *,
+    filename: str,
+    media_type: str,
+    content_disposition_type: Literal["inline", "attachment"],
+    headers: dict[str, str],
+    range_header: str | None = None,
+) -> Response:
+    """El original de un documento, desde su almacenamiento (#150). 404 si no está; 503 si
+    el almacenamiento no responde. En disco, `FileResponse`; si no (S3, #151), se envía por
+    partes, con soporte de `Range` (los PDF lo usan para abrirse en una página)."""
+    key = document_key(document)
+    files = service.files
+    try:
+        stored = await files.stat(key)
+    except FileStoreError as exc:
+        logger.warning("%s", exc)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, STORE_UNAVAILABLE) from exc
+    if stored is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "El fichero original no está disponible")
+    path = files.local_path(key)
+    if path is not None:
+        return FileResponse(
+            path,
+            filename=filename,
+            media_type=media_type,
+            content_disposition_type=content_disposition_type,
+            headers=headers,
+        )
+    headers = {
+        **headers,
+        "Content-Disposition": content_disposition(content_disposition_type, filename),
+        "Accept-Ranges": "bytes",
+    }
+    size = stored.size
+    byte_range = parse_range(range_header, size)
+    if byte_range == "unsatisfiable":
+        return Response(
+            status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+            headers={**headers, "Content-Range": f"bytes */{size}"},
+        )
+    start, end = byte_range or (0, size - 1)
+    headers["Content-Length"] = str(end - start + 1 if size else 0)
+    if byte_range is not None:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return StreamingResponse(
+        files.iter_bytes(key, start, end) if size else iter(()),
+        status_code=status.HTTP_206_PARTIAL_CONTENT if byte_range else status.HTTP_200_OK,
+        media_type=media_type,
+        headers=headers,
+    )
+
+
+STORE_UNAVAILABLE = "El almacenamiento de los documentos no responde. Inténtalo más tarde."
+
+
+def content_disposition(kind: Literal["inline", "attachment"], filename: str) -> str:
+    """Como la de `FileResponse`: con `filename*` (RFC 5987) si el nombre no es ASCII."""
+    quoted = quote(filename)
+    if quoted != filename:
+        return f"{kind}; filename*=utf-8''{quoted}"
+    return f'{kind}; filename="{filename}"'
+
+
+def parse_range(header: str | None, size: int) -> tuple[int, int] | Literal["unsatisfiable"] | None:
+    """Primer y último byte de una cabecera `Range` de un solo intervalo; `None` si no hay o
+    no se entiende (se envía entero) y `"unsatisfiable"` si queda fuera del fichero."""
+    if not header or not header.startswith("bytes=") or "," in header:
+        return None
+    first, _, last = header[len("bytes=") :].strip().partition("-")
+    try:
+        if not first:  # los últimos N bytes
+            suffix = int(last)
+            if suffix <= 0:
+                return "unsatisfiable"
+            return max(size - suffix, 0), size - 1
+        start = int(first)
+        end = int(last) if last else size - 1
+    except ValueError:
+        return None
+    if start >= size or start < 0:
+        return "unsatisfiable"
+    if end < start:
+        return None
+    return start, min(end, size - 1)

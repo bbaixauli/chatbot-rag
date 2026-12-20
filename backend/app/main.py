@@ -32,9 +32,15 @@ from app.core.widget_cors import WidgetCorsMiddleware
 from app.db.session import DATABASE_NOT_READY, build_engine, build_sessionmaker
 from app.services import audit, dashboard, uploads, web_refresh
 from app.services.audit import AuditDeps
-from app.services.backends import build_task_runner, build_vector_store, close_vector_store
+from app.services.backends import (
+    build_file_store,
+    build_task_runner,
+    build_vector_store,
+    close_vector_store,
+)
 from app.services.documents import DocumentService
 from app.services.embeddings import ConfigurableEmbeddings
+from app.services.files import FileStoreError
 from app.services.health import HealthChecker
 from app.services.llm import ConfigurableLLM
 from app.services.rag import Retriever
@@ -89,14 +95,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.vector_store,
             tasks,
             config,
+            files=build_file_store(settings),
         )
+        try:
+            # Crea el bucket de S3 si no existe (#151). Si no responde, la aplicación arranca
+            # igualmente: las subidas y los enlaces a los originales darán el error.
+            await app.state.documents.files.prepare()
+        except FileStoreError as exc:
+            logger.error("%s", exc)
         try:
             resumed = await app.state.documents.resume_pending()
             if resumed:
                 logger.info("Reanudada la indexación de %d documentos", resumed)
             await dashboard.initialize(app.state.sessionmaker)
             # Temporales de subidas que no terminaron (p. ej. un reinicio a mitad, #149).
-            await uploads.clean_on_startup(app.state.sessionmaker, settings)
+            await uploads.clean_on_startup(
+                app.state.sessionmaker, settings, app.state.documents.files
+            )
         except DATABASE_NOT_READY:
             logger.warning("No se pudo consultar la BD al arrancar: ¿falta `alembic upgrade head`?")
         app.state.audit = AuditDeps(app.state.sessionmaker, config, settings)

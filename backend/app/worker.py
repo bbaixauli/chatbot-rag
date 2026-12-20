@@ -17,7 +17,7 @@ from arq.worker import func
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import build_engine, build_sessionmaker
-from app.services.backends import build_vector_store, close_vector_store
+from app.services.backends import build_file_store, build_vector_store, close_vector_store
 from app.services.documents import DocumentService
 from app.services.embeddings import ConfigurableEmbeddings
 from app.services.runtime_config import ConfigStore
@@ -47,6 +47,7 @@ async def startup(ctx: dict[str, Any]) -> None:
         store,
         ArqTaskRunner(ctx["redis"]),
         config,
+        files=build_file_store(settings),
     )
     logger.info("Worker de indexación preparado")
 

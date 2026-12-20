@@ -17,6 +17,9 @@ APP_TITLE = "Chatbot RAG"
 SESSION_SECRET_MIN_LENGTH = 16
 # Contraseña de ejemplo de `.env.example`: no se admite en producción.
 EXAMPLE_ADMIN_PASSWORD = "cambia-esta-contraseña"  # noqa: S105 (solo para rechazarla)
+# Claves de ejemplo del servidor S3 (las de RustFS y MinIO, y la de .env.example): en
+# producción no se admiten.
+EXAMPLE_S3_SECRETS = frozenset({"rustfsadmin", "minioadmin", "cambia-esta-clave"})
 
 
 def _random_secret() -> SecretStr:
@@ -217,6 +220,20 @@ class Settings(BaseSettings):
     # Documentos que indexa a la vez cada proceso (API o worker).
     indexing_concurrency: int = Field(default=2, ge=1)
 
+    # Originales de los documentos (#151): en disco (`data_dir/uploads`, por defecto) o en un
+    # almacenamiento compatible con S3 (RustFS, MinIO, Garage, AWS…; requiere `uv sync
+    # --extra s3`). Sin `s3_endpoint_url`, el de AWS. Sin claves, las del entorno de boto3.
+    file_store: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str | None = None
+    s3_region: str = "us-east-1"
+    s3_bucket: str = "chatbot-rag"
+    # Delante de la clave de cada original (`documentos/<id>.pdf`): permite compartir el bucket.
+    s3_prefix: str = "documentos/"
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    # CA que firma el certificado del servidor S3, si es de la organización.
+    s3_ca_cert_file: Path | None = None
+
     # --- Valores iniciales (#42): recuperación (RAG)
     rag_enabled: bool = True
     rag_top_k: int = Field(default=5, ge=1, le=50)
@@ -282,6 +299,8 @@ class Settings(BaseSettings):
         if self.task_runner == "arq" and self.vector_store != "qdrant":
             # ChromaDB embebido vive en un único proceso: los workers no lo comparten.
             raise ValueError("CHATBOT_TASK_RUNNER=arq requiere CHATBOT_VECTOR_STORE=qdrant")
+        if self.file_store == "s3":
+            self._check_s3()
         if self.auth_mode == "ldap":
             if not self.ldap_user_base_dn:
                 raise ValueError(
@@ -291,6 +310,20 @@ class Settings(BaseSettings):
                 raise ValueError("CHATBOT_LDAP_USER_FILTER debe contener {username}")
         self._check_session_security()
         return self
+
+    def _check_s3(self) -> None:
+        if not self.s3_bucket:
+            raise ValueError("CHATBOT_S3_BUCKET es obligatorio con CHATBOT_FILE_STORE=s3")
+        if self.s3_prefix.startswith("/"):
+            raise ValueError("CHATBOT_S3_PREFIX no puede empezar por /")
+        if (self.s3_access_key is None) != (self.s3_secret_key is None):
+            raise ValueError("Indica a la vez CHATBOT_S3_ACCESS_KEY y CHATBOT_S3_SECRET_KEY")
+        if (
+            self.environment == "production"
+            and self.s3_secret_key is not None
+            and self.s3_secret_key.get_secret_value() in EXAMPLE_S3_SECRETS
+        ):
+            raise ValueError("CHATBOT_S3_SECRET_KEY tiene un valor de ejemplo: cámbiala")
 
     @property
     def uses_sessions(self) -> bool:
@@ -331,8 +364,15 @@ class Settings(BaseSettings):
 
     @property
     def uploads_dir(self) -> Path:
-        """Carpeta donde se guardan los ficheros originales subidos."""
+        """Carpeta donde se guardan los ficheros originales subidos (almacenamiento local,
+        `LocalFileStore`)."""
         return self.data_dir / "uploads"
+
+    @property
+    def staging_dir(self) -> Path:
+        """Carpeta de los temporales de las subidas. Es la de los originales: guardar uno
+        es renombrarlo, sin copiarlo (#150)."""
+        return self.uploads_dir
 
     @property
     def vector_dir(self) -> Path:
