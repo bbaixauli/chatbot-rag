@@ -150,6 +150,7 @@ export function AppRoutes() {
         <Route path="chat" element={<ChatStartPage />} />
         <Route path="appearance" element={<AppearancePage />} />
         <Route path="config" element={<ConfigPage />} />
+        <Route path="config/:section" element={<ConfigPage />} />
         <Route path="widget" element={<WidgetPage />} />
       </Route>
     </Routes>

@@ -32,6 +32,11 @@ export const t = {
     audit: 'Auditoría',
     config: 'Configuración',
     widget: 'Widget',
+    groups: {
+      supervision: 'Supervisión',
+      chatbot: 'Chatbot',
+      application: 'Aplicación',
+    },
     logout: 'Cerrar sesión',
     anonymousSession:
       'Acceso anónimo: al cerrar sesión no podrás volver a ver estas conversaciones.',
@@ -83,6 +88,7 @@ export const t = {
       'Cada chatbot tiene su prompt, documentos, categorías, mensaje inicial, acceso, widget e historial. El modelo, la recuperación, los límites y la apariencia son comunes.',
     loadError: 'No se pudieron cargar los chatbots.',
     select: 'Chatbot',
+    selectAdministered: 'Chatbot que se administra',
     all: 'Todos',
     disabledOption: (title: string) => `${title} (desactivado)`,
     defaultBadge: 'Predeterminado',
@@ -229,6 +235,16 @@ export const t = {
     description:
       'Modelos de IA, indexación de documentos, recuperación y límites. Los cambios se aplican al guardar, sin reiniciar.',
     loadError: 'No se pudo cargar la configuración.',
+    sectionsLabel: 'Apartados de la configuración',
+    sections: {
+      ia: 'Inteligencia artificial',
+      documentos: 'Documentos',
+      busqueda: 'Búsqueda y conversación',
+      acceso: 'Acceso y seguridad',
+      auditoria: 'Auditoría',
+    },
+    unsavedChanges: (groups: string) =>
+      `Hay cambios sin guardar en ${groups}. ¿Cambiar de apartado y descartarlos?`,
     save: 'Guardar',
     saving: 'Guardando…',
     saved: 'Cambios guardados.',

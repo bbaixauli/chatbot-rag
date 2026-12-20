@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Link, Navigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import {
   APP_CONFIG_KEY,
@@ -357,17 +358,56 @@ function isDirty(spec: GroupSpec, group: ConfigGroup, state: FormState): boolean
 const errorText = (error: unknown, fallback: string) =>
   error instanceof ApiError && error.detail ? error.detail : fallback
 
-/** Configuración de la aplicación: un formulario por grupo (#42). */
+/** Apartados de la configuración (#160): cada uno con su URL (`/admin/config/<apartado>`). */
+const SECTIONS = [
+  { slug: 'ia', groups: ['llm', 'embeddings', 'ocr'] },
+  { slug: 'documentos', groups: ['indexing', 'web'] },
+  { slug: 'busqueda', groups: ['rag', 'chat'] },
+  { slug: 'acceso', groups: ['users', 'limits', 'tls'] },
+  { slug: 'auditoria', groups: ['audit'] },
+] as const satisfies readonly { slug: string; groups: readonly ConfigGroupName[] }[]
+
+type SectionSlug = (typeof SECTIONS)[number]['slug']
+
+/** Configuración de la aplicación (#42), por apartados (#160); un formulario por grupo. */
 export function ConfigPage() {
-  usePageTitle(t.config.title)
+  const { section: requested } = useParams()
+  const section = SECTIONS.find((s) => s.slug === (requested ?? SECTIONS[0].slug))
+  usePageTitle(section ? `${t.config.sections[section.slug]} · ${t.config.title}` : t.config.title)
   const queryClient = useQueryClient()
   const config = useQuery({ queryKey: APP_CONFIG_KEY, queryFn: getAppConfig })
+  // Grupos del apartado con cambios sin guardar: se avisa antes de dejarlos (se perderían).
+  const dirtyGroups = useRef(new Set<ConfigGroupName>())
 
   // Si la sesión ha caducado, se vuelve a comprobar y el guard redirige al login.
   const unauthorized = config.error instanceof ApiError && config.error.status === 401
   useEffect(() => {
     if (unauthorized) void queryClient.invalidateQueries({ queryKey: ADMIN_SESSION_KEY })
   }, [unauthorized, queryClient])
+
+  useEffect(() => {
+    // Recargar o cerrar la pestaña con cambios sin guardar: aviso del navegador.
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirtyGroups.current.size) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [])
+
+  if (!section) return <Navigate to="/admin/config" replace />
+
+  function onDirtyChange(name: ConfigGroupName, dirty: boolean) {
+    if (dirty) dirtyGroups.current.add(name)
+    else dirtyGroups.current.delete(name)
+  }
+
+  function leaveSection(event: MouseEvent, target: SectionSlug) {
+    const pending = [...dirtyGroups.current]
+    if (target === section?.slug || !pending.length) return
+    const names = pending.map((name) => `«${t.config.groups[name].title}»`).join(', ')
+    if (window.confirm(t.config.unsavedChanges(names))) dirtyGroups.current.clear()
+    else event.preventDefault()
+  }
 
   function onSaved(result: ConfigSaveResult) {
     queryClient.setQueryData<AppConfig>(APP_CONFIG_KEY, (old) =>
@@ -388,6 +428,22 @@ export function ConfigPage() {
         <h1 className="text-2xl font-bold">{t.config.title}</h1>
         <p className="text-sm text-texto-secundario">{t.config.description}</p>
       </div>
+      <nav aria-label={t.config.sectionsLabel}>
+        <ul className="pestanas">
+          {SECTIONS.map(({ slug }) => (
+            <li key={slug}>
+              <Link
+                to={`/admin/config/${slug}`}
+                aria-current={slug === section.slug ? 'page' : undefined}
+                onClick={(event) => leaveSection(event, slug)}
+                className="pestana"
+              >
+                {t.config.sections[slug]}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
       {config.isPending ? (
         <p className="text-texto-secundario">{t.common.loading}</p>
       ) : config.isError ? (
@@ -395,7 +451,9 @@ export function ConfigPage() {
           {t.config.loadError}
         </p>
       ) : (
-        GROUPS.map((spec) => (
+        GROUPS.filter((spec) =>
+          (section.groups as readonly ConfigGroupName[]).includes(spec.name),
+        ).map((spec) => (
           <GroupForm
             key={spec.name}
             spec={spec}
@@ -406,6 +464,7 @@ export function ConfigPage() {
                 : []
             }
             onSaved={onSaved}
+            onDirtyChange={onDirtyChange}
           />
         ))
       )}
@@ -418,8 +477,9 @@ function GroupForm(props: {
   group: ConfigGroup
   providers: string[]
   onSaved: (result: ConfigSaveResult) => void
+  onDirtyChange?: (name: ConfigGroupName, dirty: boolean) => void
 }) {
-  const { spec, group } = props
+  const { spec, group, onDirtyChange } = props
   const texts = t.config.groups[spec.name]
   const headingId = useId()
   const [state, setState] = useState(() => initialState(group))
@@ -450,6 +510,10 @@ function GroupForm(props: {
   const errors = validate(spec, state)
   const valid = Object.keys(errors).length === 0
   const dirty = isDirty(spec, group, state)
+  useEffect(() => {
+    onDirtyChange?.(spec.name, dirty)
+    return () => onDirtyChange?.(spec.name, false)
+  }, [onDirtyChange, spec.name, dirty])
 
   function edit(change: (state: FormState) => FormState) {
     setState(change)

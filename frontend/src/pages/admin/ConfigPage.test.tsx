@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   AppConfig,
   ConfigChanges,
@@ -197,9 +197,96 @@ function configApi(overrides: Parameters<typeof mockApi>[0] = {}) {
   return { api, sent, config }
 }
 
-const section = async (title: string) => within(await screen.findByRole('region', { name: title }))
+/** Apartado de la configuración en el que está cada grupo (#160). */
+const SECTION_OF: Record<string, string> = {
+  'Modelo de lenguaje': 'Inteligencia artificial',
+  Embeddings: 'Inteligencia artificial',
+  OCR: 'Inteligencia artificial',
+  Indexación: 'Documentos',
+  'Documentos web': 'Documentos',
+  Recuperación: 'Búsqueda y conversación',
+  Conversación: 'Búsqueda y conversación',
+  Usuarios: 'Acceso y seguridad',
+  'Límites de peticiones': 'Acceso y seguridad',
+  Certificados: 'Acceso y seguridad',
+  Auditoría: 'Auditoría',
+}
+
+/** Abre el apartado del grupo y devuelve su formulario. */
+async function section(title: string) {
+  const sections = await screen.findByRole('navigation', { name: 'Apartados de la configuración' })
+  await userEvent.click(within(sections).getByRole('link', { name: SECTION_OF[title] }))
+  return within(await screen.findByRole('region', { name: title }))
+}
 
 describe('ConfigPage', () => {
+  it('muestra los grupos por apartados, cada uno con su dirección (#160)', async () => {
+    configApi()
+    renderApp('/admin/config')
+
+    // Sin apartado, el primero.
+    const sections = await screen.findByRole('navigation', {
+      name: 'Apartados de la configuración',
+    })
+    expect(within(sections).getByRole('link', { name: 'Inteligencia artificial' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(await screen.findByRole('region', { name: 'Modelo de lenguaje' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'OCR' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Auditoría' })).toBeNull()
+    expect(document.title).toMatch(/^Inteligencia artificial · Configuración/)
+
+    await userEvent.click(within(sections).getByRole('link', { name: 'Acceso y seguridad' }))
+    expect(await screen.findByRole('region', { name: 'Usuarios' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Límites de peticiones' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Certificados' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Modelo de lenguaje' })).toBeNull()
+    expect(within(sections).getByRole('link', { name: 'Acceso y seguridad' })).toHaveAttribute(
+      'href',
+      '/admin/config/acceso',
+    )
+  })
+
+  it('abre un apartado por su dirección y corrige una que no existe (#160)', async () => {
+    configApi()
+    const view = renderApp('/admin/config/auditoria')
+    expect(await screen.findByRole('region', { name: 'Auditoría' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Modelo de lenguaje' })).toBeNull()
+    view.unmount()
+
+    renderApp('/admin/config/no-existe')
+    expect(await screen.findByRole('region', { name: 'Modelo de lenguaje' })).toBeVisible()
+  })
+
+  it('avisa de los cambios sin guardar al cambiar de apartado (#160)', async () => {
+    configApi()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    renderApp('/admin/config')
+    const llm = within(await screen.findByRole('region', { name: 'Modelo de lenguaje' }))
+    await userEvent.clear(llm.getByLabelText('Modelo'))
+    await userEvent.type(llm.getByLabelText('Modelo'), 'otro')
+    const sections = screen.getByRole('navigation', { name: 'Apartados de la configuración' })
+
+    // Se queda: el cambio sigue ahí.
+    await userEvent.click(within(sections).getByRole('link', { name: 'Documentos' }))
+    expect(confirm).toHaveBeenCalledWith(
+      'Hay cambios sin guardar en «Modelo de lenguaje». ¿Cambiar de apartado y descartarlos?',
+    )
+    expect(llm.getByLabelText('Modelo')).toHaveValue('otro')
+
+    // Sale: se descarta.
+    await userEvent.click(within(sections).getByRole('link', { name: 'Documentos' }))
+    expect(await screen.findByRole('region', { name: 'Indexación' })).toBeVisible()
+    await userEvent.click(within(sections).getByRole('link', { name: 'Inteligencia artificial' }))
+    const again = within(await screen.findByRole('region', { name: 'Modelo de lenguaje' }))
+    expect(again.getByLabelText('Modelo')).toHaveValue('llama3.1')
+    // Sin cambios, no se pregunta.
+    await userEvent.click(within(sections).getByRole('link', { name: 'Auditoría' }))
+    expect(await screen.findByRole('region', { name: 'Auditoría' })).toBeVisible()
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+
   it('se accede desde la navegación y muestra los grupos', async () => {
     configApi()
     renderApp('/admin/prompt')
@@ -217,7 +304,7 @@ describe('ConfigPage', () => {
     expect(rag.getByLabelText('Usar los documentos para responder')).toBeChecked()
     expect(rag.getByText(/Guardado por ana/)).toBeInTheDocument()
     expect((await section('Indexación')).getAllByText(/tendrás que reindexar/).length).toBe(8)
-    expect(document.title).toMatch(/^Configuración/)
+    expect(document.title).toMatch(/^Indexación|^Documentos · Configuración/)
   })
 
   it('muestra el umbral de líneas repetidas solo si se quitan', async () => {
@@ -499,6 +586,8 @@ describe('ConfigPage', () => {
     const embeddings = await section('Embeddings')
     await userEvent.click(embeddings.getByRole('button', { name: 'Probar conexión' }))
     expect(await embeddings.findByText('Vectores de 1024 dimensiones')).toHaveClass('text-exito')
+    // La URL del modelo sigue editada: se confirma que se descarta al cambiar de apartado.
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const indexing = await section('Indexación')
     expect(indexing.queryByRole('button', { name: 'Probar conexión' })).toBeNull()
   })

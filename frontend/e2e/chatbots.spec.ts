@@ -59,7 +59,8 @@ test('se crea un chatbot con su propio prompt y se elimina', async ({ page }) =>
     .getByRole('navigation', { name: 'Secciones de Para borrar' })
     .getByRole('link', { name: 'Prompt de sistema' })
     .click()
-  const select = page.getByLabel('Chatbot', { exact: true })
+  // El selector está en el menú, junto a las secciones del chatbot (#160).
+  const select = page.getByRole('combobox', { name: 'Chatbot que se administra' })
   await expect(select).toHaveValue('e2e-borrar')
   await page.getByRole('textbox', { name: 'Prompt de sistema' }).fill('Prompt propio')
   await page.getByRole('button', { name: 'Guardar' }).click()
