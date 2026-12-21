@@ -11,11 +11,12 @@ el prefijo del grupo (`llm.model` ↔ `CHATBOT_LLM_MODEL`).
 """
 
 from typing import Any, ClassVar, Literal, Protocol
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from app.core.config import Settings
-from app.core.tls import parse_certificates
+from app.core.tls import OutgoingProxy, ProxyMode, no_proxy_entries, parse_certificates
 
 # Los nombres de modelo se guardan en columnas de 255 caracteres (registro de preguntas,
 # documentos, auditoría).
@@ -382,15 +383,62 @@ class WebConfig(ConfigGroup):
 
 
 class TlsConfig(ConfigGroup):
-    """Conexiones HTTPS salientes (#89): documentos web, modelo de lenguaje y embeddings."""
+    """Conexiones salientes (#89, #161): documentos web, modelo de lenguaje, embeddings, OCR y
+    tokenizador. Certificados de confianza y proxy de salida."""
 
     SETTINGS_PREFIX = "tls_"
     ADMIN_ONLY_FIELDS = ("ca_certs",)
+    SECRET_FIELDS = ("proxy_password",)
 
     # Certificados (PEM, uno o varios) de CA propias, que se suman a las públicas.
     ca_certs: str | None = None
     # Comprobación X.509 estricta (RFC 5280): ver `core/tls.py`.
     strict_x509: bool
+    # Proxy de salida (#161, ver `core/tls.py`): el del entorno, el indicado o ninguno.
+    proxy_mode: ProxyMode = "environment"
+    proxy_url: str | None = Field(default=None, max_length=500)
+    proxy_username: str | None = Field(default=None, max_length=255)
+    proxy_password: SecretStr | None = None
+    # Servidores o dominios que no pasan por el proxy indicado (como NO_PROXY).
+    no_proxy: str = Field(default="", max_length=2000)
+
+    @field_validator("proxy_url")
+    @classmethod
+    def _check_proxy_url(cls, value: str | None) -> str | None:
+        url = (value or "").strip()
+        if not url:
+            return None
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("El proxy debe ser una dirección http:// o https:// (con su puerto)")
+        if parts.username or parts.password:
+            raise ValueError("Indica el usuario y la contraseña del proxy en sus campos")
+        return url
+
+    @field_validator("no_proxy", mode="before")
+    @classmethod
+    def _clean_no_proxy(cls, value: object) -> str:
+        # Vacío (`null` desde el formulario): ninguna excepción.
+        return ", ".join(no_proxy_entries(str(value or "")))
+
+    @model_validator(mode="after")
+    def _check_proxy(self) -> "TlsConfig":
+        if self.proxy_mode == "manual" and not self.proxy_url:
+            raise ValueError("Indica la dirección del proxy de salida")
+        return self
+
+    @property
+    def proxy(self) -> OutgoingProxy:
+        """El proxy de salida, con el usuario y la contraseña en la dirección."""
+        url = self.proxy_url
+        if url and self.proxy_mode == "manual" and self.proxy_username:
+            parts = urlsplit(url)
+            password = self.proxy_password.get_secret_value() if self.proxy_password else ""
+            credentials = quote(self.proxy_username, safe="")
+            if password:
+                credentials += f":{quote(password, safe='')}"
+            url = urlunsplit(parts._replace(netloc=f"{credentials}@{parts.netloc}"))
+        return OutgoingProxy(self.proxy_mode, url, self.no_proxy)
 
     @field_validator("ca_certs")
     @classmethod

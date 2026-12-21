@@ -43,6 +43,7 @@ class OpenAICompatibleEmbeddings:
             embeddings.api_key.get_secret_value() if embeddings.api_key else api_key_value(llm)
         )
         self._strict_x509 = config.tls.strict_x509
+        self._proxy = config.tls.proxy
         self._base_url = embeddings.base_url or llm.base_url
         self._client = client or AsyncOpenAI(
             base_url=self._base_url,
@@ -61,7 +62,9 @@ class OpenAICompatibleEmbeddings:
                 ordered = sorted(response.data, key=lambda item: item.index)
                 vectors.extend(item.embedding for item in ordered)
         except openai.OpenAIError as exc:
-            certificate = await certificate_error(exc, self._strict_x509, url=self._base_url)
+            certificate = await certificate_error(
+                exc, self._strict_x509, url=self._base_url, proxy=self._proxy
+            )
             detail = certificate or str(exc)
             raise EmbeddingError(f"Error del servicio de embeddings: {detail}") from exc
         if len(vectors) != len(texts):

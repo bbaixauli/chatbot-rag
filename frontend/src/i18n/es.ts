@@ -368,6 +368,12 @@ export const t = {
       label: 'Dirección que se prueba',
       button: 'Probar la dirección',
     },
+    testConnection: {
+      legend: 'Probar una dirección',
+      hint: 'Conecta con la dirección con los certificados y el proxy del formulario, sin guardarlos, y dice si pasa por el proxy, con qué servidor y, si falla el certificado, quién lo emite.',
+      label: 'Dirección que se prueba',
+      button: 'Probar la conexión',
+    },
     testUser: {
       legend: 'Probar con un usuario (opcional)',
       hint: 'Al probar la conexión, comprueba también que este usuario puede iniciar sesión y si es administrador. No se guarda.',
@@ -663,18 +669,34 @@ export const t = {
         },
       },
       tls: {
-        title: 'Certificados',
+        title: 'Conexiones salientes',
         description:
-          'Conexiones HTTPS con los servidores de los documentos web, del modelo de lenguaje y de los embeddings. El directorio LDAP tiene su propio certificado en Usuarios.',
+          'Certificados y proxy de las conexiones con los servidores de los documentos web, del modelo de lenguaje, de los embeddings, del OCR y del tokenizador. El directorio LDAP tiene su propio certificado en Usuarios.',
         fields: {
           ca_certs: 'Certificados de confianza (PEM)',
           strict_x509: 'Comprobación X.509 estricta',
+          proxy_mode: 'Proxy de salida',
+          proxy_url: 'Dirección del proxy',
+          proxy_username: 'Usuario del proxy',
+          proxy_password: 'Contraseña del proxy',
+          no_proxy: 'Sin proxy para',
+        },
+        options: {
+          environment: 'El del entorno del servidor (HTTPS_PROXY y NO_PROXY)',
+          manual: 'Este proxy',
+          none: 'Sin proxy',
         },
         hints: {
           ca_certs:
             'Certificados de las CA propias de la organización (uno o varios, con sus líneas BEGIN y END CERTIFICATE). Se suman a las CA públicas.',
           strict_x509:
             'Exige que los certificados cumplan el RFC 5280. Desactívala si los de la organización no la superan (p. ej. les falta el Authority Key Identifier): se siguen comprobando la CA, la caducidad y el nombre del servidor.',
+          proxy_mode:
+            'Se aplica sin reiniciar. Si el proxy inspecciona TLS, añade su CA a los certificados de confianza o excluye los servidores internos.',
+          proxy_url: 'Con el puerto, p. ej. http://proxy.ejemplo.org:3128.',
+          proxy_username: 'Vacío si el proxy no pide usuario.',
+          no_proxy:
+            'Servidores o dominios separados por comas que se conectan directamente (un dominio incluye sus subdominios), p. ej. el modelo y la intranet: vllm.ejemplo.org, intranet.ejemplo.org.',
         },
       },
     },

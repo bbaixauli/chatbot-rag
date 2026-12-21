@@ -207,6 +207,13 @@ class Settings(BaseSettings):
     # Authority Key Identifier). Los certificados de confianza propios solo se configuran en
     # la administración.
     tls_strict_x509: bool = True
+    # Proxy de salida (#161): `environment`, el del entorno (HTTPS_PROXY, NO_PROXY…);
+    # `manual`, el indicado (las excepciones, separadas por comas, van directas); `none`, ninguno.
+    tls_proxy_mode: Literal["environment", "manual", "none"] = "environment"
+    tls_proxy_url: str | None = None
+    tls_proxy_username: str | None = None
+    tls_proxy_password: SecretStr | None = None
+    tls_no_proxy: str = ""
 
     # Escalado (requiere `uv sync --extra escalado`). Por defecto, ChromaDB embebido y
     # tareas en el proceso de la API. Con `arq`, la indexación la hacen workers aparte

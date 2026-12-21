@@ -33,7 +33,7 @@ with warnings.catch_warnings():
     import trafilatura
 
 from app.core.runtime_config import TlsConfig, WebConfig
-from app.core.tls import certificate_error, ssl_context
+from app.core.tls import certificate_error, client_options
 from app.db.models import DocumentKind
 from app.services.ingestion.parsers import kind_for_filename, parse_html
 from app.services.ingestion.titles import clean_title, html_title
@@ -156,7 +156,9 @@ class WebFetcher:
                 f"El servidor no respondió a tiempo ({config.timeout_seconds} s)"
             ) from exc
         except httpx.HTTPError as exc:
-            certificate = await certificate_error(exc, tls.strict_x509, url=url, requested=url)
+            certificate = await certificate_error(
+                exc, tls.strict_x509, url=url, requested=url, proxy=tls.proxy
+            )
             if certificate:
                 raise WebError(certificate) from exc
             raise WebError(f"No se pudo conectar con el servidor: {_describe(exc)}") from exc
@@ -171,7 +173,10 @@ class WebFetcher:
     ) -> Download:
         async with httpx.AsyncClient(
             transport=self._transport,
-            verify=ssl_context(tls.ca_certs, tls.strict_x509),
+            # Certificados y proxy de salida (#89, #161).
+            **client_options(
+                httpx, tls.ca_certs, tls.strict_x509, tls.proxy, transport=self._transport
+            ),
             follow_redirects=False,
             headers={"User-Agent": USER_AGENT, **headers},
             timeout=config.timeout_seconds,

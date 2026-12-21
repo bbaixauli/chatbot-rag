@@ -49,6 +49,7 @@ from app.services.embeddings import Embeddings, build_embeddings
 from app.services.llm import ChatMessage as LLMMessage
 from app.services.llm import LLMError, build_llm_client
 from app.services.ocr import OcrError, Transcriber, clean_transcription, sample_page
+from app.services.outgoing import probe
 from app.services.prompt_budget import CHARS_PER_TOKEN, TokenEstimator
 from app.services.runtime_config import ConfigStore
 from app.services.tokenizer import Tokenizer, TokenizerError, build_tokenizer
@@ -63,7 +64,7 @@ FAKE_PROVIDER = "fake"
 
 ConfigBody = Annotated[dict[str, Any], Body()]
 # Grupos con prueba de conexión.
-TESTABLE = ("llm", "embeddings", "ocr", "users", "audit", "web")
+TESTABLE = ("llm", "embeddings", "ocr", "users", "audit", "web", "tls")
 # Credenciales opcionales para probar el inicio de sesión de un usuario del directorio.
 TEST_USER_FIELDS = ("test_username", "test_password")
 # Dirección que se descarga para probar los documentos web (#162).
@@ -296,6 +297,11 @@ async def check_connection(
         async with asyncio.timeout(TEST_TIMEOUT_SECONDS):
             if isinstance(candidate, LlmConfig):
                 return await _check_llm(candidate, store.current.tls)
+            if isinstance(candidate, TlsConfig):
+                if not test_url:
+                    return TestOut(ok=False, detail="Escribe la dirección que quieres probar.")
+                result = await probe(test_url, candidate)
+                return TestOut(ok=result.ok, detail=result.detail)
             if isinstance(candidate, UsersConfig):
                 return await _check_directory(request, candidate, *test_user)
             config = store.current.replace_group(group, candidate)

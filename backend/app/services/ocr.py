@@ -175,6 +175,7 @@ class VisionTranscriber:
         self.model = ocr.model or llm.model
         self._base_url = ocr.base_url or llm.base_url
         self._strict_x509 = config.tls.strict_x509
+        self._proxy = config.tls.proxy
         api_key = ocr.api_key or llm.api_key
         self._client = client or AsyncOpenAI(
             base_url=self._base_url,
@@ -203,7 +204,9 @@ class VisionTranscriber:
                 ],
             )
         except openai.OpenAIError as exc:
-            detail = await certificate_error(exc, self._strict_x509, url=self._base_url)
+            detail = await certificate_error(
+                exc, self._strict_x509, url=self._base_url, proxy=self._proxy
+            )
             raise OcrError(
                 f"El modelo «{self.model}» no ha podido reconocer el texto: {detail or exc}"
             ) from exc

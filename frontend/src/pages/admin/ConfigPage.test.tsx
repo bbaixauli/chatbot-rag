@@ -155,7 +155,15 @@ function appConfig(): AppConfig {
         refresh_interval_hours: 24,
         not_found_limit: 3,
       }),
-      tls: group({ ca_certs: null, strict_x509: true }),
+      tls: group({
+        ca_certs: null,
+        strict_x509: true,
+        proxy_mode: 'environment',
+        proxy_url: null,
+        proxy_username: null,
+        proxy_password: { configured: false, unreadable: false },
+        no_proxy: '',
+      }),
     },
     providers: { llm: ['openai', 'fake'], embeddings: ['openai', 'local', 'fake'] },
   }
@@ -208,7 +216,7 @@ const SECTION_OF: Record<string, string> = {
   Conversación: 'Búsqueda y conversación',
   Usuarios: 'Acceso y seguridad',
   'Límites de peticiones': 'Acceso y seguridad',
-  Certificados: 'Acceso y seguridad',
+  'Conexiones salientes': 'Acceso y seguridad',
   Auditoría: 'Auditoría',
 }
 
@@ -240,7 +248,7 @@ describe('ConfigPage', () => {
     await userEvent.click(within(sections).getByRole('link', { name: 'Acceso y seguridad' }))
     expect(await screen.findByRole('region', { name: 'Usuarios' })).toBeVisible()
     expect(screen.getByRole('region', { name: 'Límites de peticiones' })).toBeVisible()
-    expect(screen.getByRole('region', { name: 'Certificados' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Conexiones salientes' })).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Modelo de lenguaje' })).toBeNull()
     expect(within(sections).getByRole('link', { name: 'Acceso y seguridad' })).toHaveAttribute(
       'href',
@@ -379,7 +387,7 @@ describe('ConfigPage', () => {
   it('guarda los certificados de confianza y la comprobación estricta', async () => {
     const { sent } = configApi()
     renderApp('/admin/config')
-    const tls = await section('Certificados')
+    const tls = await section('Conexiones salientes')
     const strict = tls.getByLabelText('Comprobación X.509 estricta')
     expect(strict).toBeChecked()
     expect(tls.getByText(/Authority Key Identifier/)).toBeInTheDocument()
@@ -390,7 +398,9 @@ describe('ConfigPage', () => {
     await userEvent.click(tls.getByRole('button', { name: 'Guardar' }))
 
     expect(await tls.findByText('Cambios guardados.')).toBeInTheDocument()
-    expect(sent).toEqual([{ group: 'tls', body: { ca_certs: pem, strict_x509: false } }])
+    expect(sent).toEqual([
+      { group: 'tls', body: { ca_certs: pem, strict_x509: false, proxy_mode: 'environment' } },
+    ])
   })
 
   it('resume cada documento con el modelo, con el contexto activado (#64)', async () => {
@@ -680,6 +690,51 @@ describe('ConfigPage', () => {
       await web.findByText('El dominio intranet.ejemplo.org no está entre los permitidos'),
     ).toHaveClass('text-error')
     expect(tested[0]).toMatchObject({ test_url: 'https://intranet.ejemplo.org/normas' })
+  })
+
+  it('configura el proxy de salida y prueba una conexión (#161)', async () => {
+    const tested: Record<string, unknown>[] = []
+    const { sent } = configApi({
+      'POST /admin/config/tls/test': (init) => {
+        tested.push(JSON.parse(init!.body as string) as Record<string, unknown>)
+        return jsonResponse({
+          ok: true,
+          detail: 'Conectado con intranet:443 a través del proxy http://proxy:3128',
+        })
+      },
+    })
+    renderApp('/admin/config')
+    const tls = await section('Conexiones salientes')
+
+    // Del entorno (por defecto): sin campos del proxy.
+    const mode = tls.getByRole('combobox', { name: 'Proxy de salida' })
+    expect(mode).toHaveValue('environment')
+    expect(within(mode).getByRole('option', { name: 'Sin proxy' })).toBeInTheDocument()
+    expect(tls.queryByLabelText('Dirección del proxy')).toBeNull()
+    await userEvent.selectOptions(mode, 'manual')
+    await userEvent.type(tls.getByLabelText('Dirección del proxy'), 'http://proxy:3128')
+    await userEvent.type(tls.getByLabelText('Usuario del proxy'), 'chatbot')
+    await userEvent.type(tls.getByLabelText('Contraseña del proxy'), 'secreto')
+    await userEvent.type(tls.getByLabelText('Sin proxy para'), 'vllm.ejemplo.org')
+
+    await userEvent.type(
+      tls.getByRole('textbox', { name: 'Dirección que se prueba' }),
+      'https://intranet/',
+    )
+    await userEvent.click(tls.getByRole('button', { name: 'Probar la conexión' }))
+    expect(await tls.findByText(/a través del proxy http:\/\/proxy:3128/)).toHaveClass('text-exito')
+    expect(tested[0]).toMatchObject({
+      test_url: 'https://intranet/',
+      proxy_mode: 'manual',
+      proxy_url: 'http://proxy:3128',
+      proxy_username: 'chatbot',
+      proxy_password: 'secreto',
+      no_proxy: 'vllm.ejemplo.org',
+    })
+
+    await userEvent.click(tls.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].body).toMatchObject({ proxy_mode: 'manual', proxy_url: 'http://proxy:3128' })
   })
 
   it('avisa si un secreto guardado no se puede descifrar', async () => {
