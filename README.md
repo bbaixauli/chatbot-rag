@@ -256,6 +256,25 @@ los fallos de red o del servidor solo se anotan. La lista de documentos muestra 
 comprobación, el último cambio y el último error, y **Comprobar ahora** comprueba uno al momento.
 La frecuencia y el número de comprobaciones están en *Configuración → Documentos web*.
 
+### Orígenes sincronizados
+
+En *Documentos → Orígenes sincronizados* se dan de alta carpetas cuyos documentos se añaden y se
+revisan solos:
+
+- **Carpeta compartida (SMB)** de Windows o Samba (`\\servidor\recurso\carpeta`), con usuario
+  y contraseña (NTLM; `DOMINIO\usuario`) o como invitado. La contraseña se guarda cifrada.
+- **Carpeta del servidor**: un recurso montado en el contenedor, dentro de la carpeta habilitada
+  con `CHATBOT_SOURCES_LOCAL_ROOT` (ver la [guía de despliegue](docs/despliegue.md#orígenes-sincronizados)).
+
+Cada revisión lista los ficheros y los compara con los documentos del origen. Los nuevos se dan de
+alta. Los que cambian (otro tamaño o fecha, y otro contenido) se sustituyen y se reindexan. Un
+fichero movido de carpeta sigue siendo el mismo documento, con la categoría nueva. Los que ya no
+están se borran tras faltar en tantas revisiones seguidas como el límite de los documentos web; si
+el listado falla o sale vacío, no se borra nada. La categoría sale de las carpetas, como en los
+ZIP («Normativa - Becas»), o es una fija o ninguna. **Probar conexión** muestra los primeros
+ficheros antes de guardar, y **Revisar ahora** lanza una revisión al momento; si no, se revisa
+cada las horas indicadas. Cada origen admite hasta 5000 ficheros de los tipos admitidos.
+
 ### Título y categorías de los documentos
 
 Cada documento tiene un **título**, que es lo que muestran las referencias del chat y el
@@ -548,6 +567,10 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 | GET | `/api/v1/admin/documents/{id}/file` | Descargar el original (admin) |
 | GET/POST | `/api/v1/admin/categories` | Categorías con su nº de documentos / crear una (admin) |
 | PATCH/DELETE | `/api/v1/admin/categories/{id}` | Renombrar / eliminar (sus documentos quedan sin categoría) (admin) |
+| GET/POST | `/api/v1/admin/sources` | Orígenes sincronizados con su última revisión / crear uno (admin) |
+| PATCH/DELETE | `/api/v1/admin/sources/{id}` | Cambiar / eliminar (`delete_documents=true` borra también sus documentos) (admin) |
+| POST | `/api/v1/admin/sources/test` | Listar los primeros ficheros con los valores del formulario (admin) |
+| POST | `/api/v1/admin/sources/{id}/sync` | Revisar ahora (202; 409 si ya hay una revisión en curso) (admin) |
 | GET | `/api/v1/documents` | Documentos indexados de un chatbot (`?chatbot=`; id, título, fichero, tipo y categoría con su id), para limitar la búsqueda del chat |
 | GET | `/api/v1/documents/{id}/file` | Ver el original desde una referencia del chat, si se tiene acceso a su chatbot (PDF en línea, Markdown como texto, HTML en sandbox; Office y OpenDocument se descargan) |
 | GET | `/api/v1/widget/config` | Widget: textos, colores, icono, mensaje inicial y preguntas sugeridas (solo desde un origen permitido). Las rutas del widget admiten `?chatbot=` |

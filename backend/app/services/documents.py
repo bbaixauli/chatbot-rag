@@ -121,6 +121,27 @@ class Source:
 
 
 @dataclass(frozen=True, slots=True)
+class Origin:
+    """Origen sincronizado de un documento (#179): el origen, la ruta del fichero en él y
+    su versión."""
+
+    source_id: int
+    path: str
+    version: str
+
+
+class FileReader:
+    """Lector asíncrono de un fichero en disco."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    async def read(self, size: int = -1) -> bytes:
+        data: bytes = await asyncio.to_thread(self._stream.read, size)
+        return data
+
+
+@dataclass(frozen=True, slots=True)
 class ArchiveEntryResult:
     """Resultado de un fichero de un ZIP: el documento subido o por qué no se subió."""
 
@@ -345,6 +366,99 @@ class DocumentService:
             use_filename=use_filename,
             category_id=category_id,
         )
+
+    async def add_from_origin(
+        self,
+        name: str,
+        path: Path,
+        uploaded_by: str,
+        *,
+        chatbot_id: int,
+        category_id: int | None,
+        use_filename: bool,
+        origin: Origin,
+    ) -> UploadResult:
+        """Da de alta un fichero descargado de un origen sincronizado (#179), como `upload`."""
+        name = safe_filename(name)
+        kind = kind_for_filename(name)
+        if kind is None:
+            raise UploadError("Tipo de fichero no admitido")
+        with path.open("rb") as stream:
+            return await self._save(
+                name,
+                kind,
+                FileReader(stream),
+                uploaded_by,
+                chatbot_id=chatbot_id,
+                use_filename=use_filename,
+                category_id=category_id,
+                origin=origin,
+            )
+
+    async def replace_from_origin(
+        self, document_id: str, path: Path, digest: str, version: str
+    ) -> str | None:
+        """Sustituye el contenido de un documento de un origen (#179) por el fichero `path`
+        (de SHA-256 `digest`) y programa su reindexación. Devuelve `None` si se ha
+        sustituido (o el contenido era el mismo) o, si no, por qué."""
+        async with self._sessionmaker() as session:
+            document = await session.get(Document, document_id)
+            if document is None:
+                return "El documento ya no existe"
+            now = utcnow()
+            document.source_checked_at = now
+            document.origin_version = version
+            if digest == document.sha256:
+                await session.commit()
+                return None
+            same = await session.scalar(
+                select(Document.title).where(
+                    Document.chatbot_id == document.chatbot_id,
+                    Document.sha256 == digest,
+                    Document.id != document_id,
+                )
+            )
+            if same is not None:
+                document.source_error = f"El contenido nuevo es el mismo que el de «{same}»"
+                await session.commit()
+                return document.source_error
+            document.sha256 = digest
+            document.size_bytes = (await asyncio.to_thread(path.stat)).st_size
+            document.status = DocumentStatus.PENDING.value
+            document.error = None
+            document.updated_at = _next_request_time(document.updated_at)
+            document.source_changed_at = now
+            document.source_error = None
+            try:
+                await session.flush()
+            except IntegrityError:
+                await session.rollback()
+                return "El contenido nuevo es el mismo que el de otro documento"
+            await self.files.put(document_key(document), path)
+            await session.commit()
+            requested_at = document.updated_at
+        await self._schedule(document_id, requested_at)
+        return None
+
+    async def move_in_origin(
+        self, document_id: str, path: str, version: str, category_id: int | None
+    ) -> None:
+        """Anota la ruta y la versión de un documento de un origen (#179) y, si cambia su
+        categoría (lo han movido de carpeta), la cambia y lo reindexa."""
+        async with self._sessionmaker() as session:
+            document = await session.get(Document, document_id)
+            if document is None:
+                return
+            moved = document.category_id != category_id
+            document.origin_path = path
+            document.origin_version = version
+            document.category_id = category_id
+            document.source_checked_at = utcnow()
+            document.source_not_found = 0
+            document.source_error = None
+            await session.commit()
+        if moved:
+            await self.reindex(document_id)
 
     async def add_url(
         self,
@@ -611,6 +725,7 @@ class DocumentService:
         category_id: int | None,
         title: str | None = None,
         source: Source | None = None,
+        origin: Origin | None = None,
     ) -> UploadResult:
         """Guarda el contenido, detecta duplicados y programa la indexación. Sin `title`,
         se toma de los metadatos del fichero."""
@@ -649,8 +764,11 @@ class DocumentService:
                     source_etag=source.etag if source else None,
                     source_last_modified=source.last_modified if source else None,
                     # Recién descargado: comprobado y cambiado ahora (#79).
-                    source_checked_at=utcnow() if source else None,
-                    source_changed_at=utcnow() if source else None,
+                    source_checked_at=utcnow() if source or origin else None,
+                    source_changed_at=utcnow() if source or origin else None,
+                    origin_id=origin.source_id if origin else None,
+                    origin_path=origin.path if origin else None,
+                    origin_version=origin.version if origin else None,
                 )
                 session.add(document)
                 try:

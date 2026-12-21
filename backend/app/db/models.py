@@ -230,6 +230,50 @@ class Document(Base):
     source_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_error: Mapped[str | None] = mapped_column(Text)
     source_not_found: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Documentos de un origen sincronizado (#179): el origen y la ruta del fichero en él
+    # (relativa, con «/») y su versión (tamaño y fecha de modificación) en la última revisión.
+    # Las comprobaciones y los «no encontrado» usan `source_checked_at` y `source_not_found`.
+    origin_id: Mapped[int | None] = mapped_column(
+        ForeignKey("document_sources.id", ondelete="SET NULL"), index=True
+    )
+    origin_path: Mapped[str | None] = mapped_column(String(1024))
+    origin_version: Mapped[str | None] = mapped_column(String(255))
+
+
+class DocumentSource(Base):
+    """Origen sincronizado de documentos (#179): una carpeta (de red o montada en el
+    contenedor) cuyos ficheros se dan de alta y se revisan periódicamente."""
+
+    __tablename__ = "document_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chatbot_id: Mapped[int] = mapped_column(ForeignKey("chatbots.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    # `smb` (\\servidor\recurso\ruta) o `local` (ruta dentro de CHATBOT_SOURCES_LOCAL_ROOT).
+    kind: Mapped[str] = mapped_column(String(16))
+    location: Mapped[str] = mapped_column(String(1024))
+    # Credenciales (SMB): usuario («DOMINIO\usuario») y contraseña cifrada.
+    username: Mapped[str | None] = mapped_column(String(255))
+    password: Mapped[str | None] = mapped_column(Text)
+    recursive: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Categoría: `folders` (la de las carpetas, #178), `fixed` (`category_id`) o `none`. Con
+    # `folders`, los ficheros de la raíz van a `category_id`.
+    category_mode: Mapped[str] = mapped_column(String(16), default="folders")
+    category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL")
+    )
+    use_filename: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_hours: Mapped[int] = mapped_column(Integer, default=24)
+    # Revisión en cola o en curso desde entonces (evita dos a la vez; caduca, ver
+    # `services/sources/sync.py`).
+    sync_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Última revisión terminada: cuándo, el error que la impidió y sus cifras.
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_stats: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class SystemPromptVersion(Base):

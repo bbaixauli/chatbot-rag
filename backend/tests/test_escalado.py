@@ -10,11 +10,11 @@ import pytest
 from fastapi import FastAPI
 from pydantic import ValidationError
 from qdrant_client import AsyncQdrantClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app import backup, worker
 from app.core.config import Settings
-from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentStatus
+from app.db.models import DEFAULT_CHATBOT_ID, Document, DocumentSource, DocumentStatus
 from app.services import backends
 from app.services import documents as documents_service
 from app.services.documents import DocumentService
@@ -22,6 +22,7 @@ from app.services.qdrant_store import QdrantVectorStore
 from app.services.tasks import (
     INDEX_DOCUMENT,
     REFRESH_DOCUMENT,
+    SYNC_SOURCE,
     ArqTaskRunner,
     InProcessTaskRunner,
 )
@@ -305,8 +306,49 @@ async def test_worker_refreshes_web_documents_and_queues_their_indexing(
     assert [(job, args) for job, args, _ in pool.jobs] == [(INDEX_DOCUMENT, (document_id,))]
 
 
+async def test_worker_syncs_sources(
+    app: FastAPI, settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """La revisión de un origen (#179) la puede hacer un worker; la indexación de lo nuevo
+    vuelve a la cola de Redis."""
+    root = tmp_path / "origenes"
+    (root / "intranet").mkdir(parents=True)
+    (root / "intranet" / "a.md").write_text("# A\n\nContenido.", encoding="utf-8")
+    async with app.state.sessionmaker() as session:
+        source = DocumentSource(
+            chatbot_id=1, name="Intranet", kind="local", location="intranet", created_by="admin"
+        )
+        session.add(source)
+        await session.commit()
+        source_id = source.id
+
+    qdrant = QdrantVectorStore(AsyncQdrantClient(location=":memory:"), "worker-origenes")
+    monkeypatch.setattr(worker, "build_vector_store", lambda _: qdrant)
+    scaled = settings.model_copy(
+        update={"vector_store": "qdrant", "task_runner": "arq", "sources_local_root": root}
+    )
+    pool = FakePool()
+    ctx: dict[str, Any] = {"settings": scaled, "redis": pool}
+    await worker.startup(ctx)
+    await worker.sync_source(ctx, str(source_id))
+    await worker.shutdown(ctx)
+
+    async with app.state.sessionmaker() as session:
+        added = await session.scalar(select(Document).where(Document.origin_id == source_id))
+        synced = await session.get(DocumentSource, source_id)
+    assert added is not None
+    assert synced is not None
+    assert synced.last_stats is not None
+    assert synced.last_stats["added"] == 1
+    assert [(job, args) for job, args, _ in pool.jobs] == [(INDEX_DOCUMENT, (added.id,))]
+
+
 def test_worker_settings() -> None:
-    assert [f.name for f in worker.WorkerSettings.functions] == [INDEX_DOCUMENT, REFRESH_DOCUMENT]
+    assert [f.name for f in worker.WorkerSettings.functions] == [
+        INDEX_DOCUMENT,
+        REFRESH_DOCUMENT,
+        SYNC_SOURCE,
+    ]
     assert worker.WorkerSettings.keep_result == 0
     assert worker.WorkerSettings.max_tries == 3
 

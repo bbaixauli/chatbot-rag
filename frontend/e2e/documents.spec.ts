@@ -2,7 +2,9 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
-import { ADMIN_PASSWORD } from './constants.ts'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ADMIN_PASSWORD, SOURCES_DIR } from './constants.ts'
 
 // Comparten el índice de documentos: se ejecutan en serie.
 test.describe.configure({ mode: 'serial' })
@@ -356,6 +358,40 @@ test('un ZIP con carpetas crea sus categorías (#178)', async ({ page }) => {
   await expect(comedor.getByText('Indexado')).toBeVisible()
   await expect(comedor).toContainText('Normativa - Becas')
   await expect(row(page, 'ayudas-transporte.md')).toContainText('Normativa - Becas')
+})
+
+test('un origen sincronizado añade los documentos de una carpeta (#179)', async ({ page }) => {
+  const folder = join(SOURCES_DIR, 'intranet')
+  rmSync(folder, { recursive: true, force: true })
+  mkdirSync(join(folder, 'Normativa', 'Becas'), { recursive: true })
+  writeFileSync(
+    join(folder, 'Normativa', 'Becas', 'ayudas-libros.md'),
+    '# Ayudas para libros\n\nLas ayudas para libros de texto se piden en junio.\n',
+  )
+  writeFileSync(join(folder, 'leeme.txt'), 'no admitido')
+  await openDocuments(page)
+
+  const sources = page.getByRole('region', { name: 'Orígenes sincronizados' })
+  await sources.getByRole('button', { name: 'Añadir un origen' }).click()
+  const form = sources.getByRole('form', { name: 'Añadir un origen' })
+  await form.getByLabel('Nombre', { exact: true }).fill('Intranet')
+  await form.getByLabel('Tipo').selectOption('Carpeta del servidor')
+  await form.getByLabel('Carpeta', { exact: true }).fill('intranet')
+  await form.getByRole('button', { name: 'Probar conexión' }).click()
+  await expect(form.getByRole('status')).toContainText('Conectado: 2 ficheros.')
+  await expect(form.getByRole('status')).toContainText('Normativa/Becas/ayudas-libros.md')
+  await form.getByRole('button', { name: 'Guardar' }).click()
+
+  const item = sources.getByRole('listitem').filter({ hasText: 'Intranet' })
+  await expect(item).toContainText('Todavía no se ha revisado.')
+  await item.getByRole('button', { name: 'Revisar ahora' }).click()
+  await expect(item).toContainText('1 fichero, 1 nuevo.')
+  await expect(item).toContainText('1 documento')
+
+  const libros = row(page, 'ayudas-libros.md')
+  await expect(libros.getByText('Indexado')).toBeVisible()
+  await expect(libros).toContainText('Normativa - Becas')
+  await expect(libros).toContainText('Origen «Intranet»: Normativa/Becas/ayudas-libros.md')
 })
 
 test('añade una página web por su dirección y la cita con un enlace a ella', async ({ page }) => {

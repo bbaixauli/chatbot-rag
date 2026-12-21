@@ -21,6 +21,7 @@ from app.api import (
     conversations,
     documents,
     health,
+    sources,
     widget,
 )
 from app.api import audit as audit_api
@@ -49,6 +50,8 @@ from app.services.health import HealthChecker
 from app.services.llm import ConfigurableLLM
 from app.services.rag import Retriever
 from app.services.runtime_config import ConfigStore
+from app.services.sources import sync as sources_sync
+from app.services.sources.sync import SourceSync
 from app.services.token_estimates import TokenCalibration
 from app.services.tokenizer import ConfigurableTokenizer
 from app.services.widget import WidgetSigner
@@ -113,6 +116,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             config,
             files=build_file_store(settings),
         )
+        # Orígenes sincronizados de documentos (#179).
+        app.state.sources = SourceSync(
+            app.state.sessionmaker, app.state.documents, config, settings, tasks
+        )
         try:
             # Crea el bucket de S3 si no existe (#151). Si no responde, la aplicación arranca
             # igualmente: las subidas y los enlaces a los originales darán el error.
@@ -139,6 +146,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 asyncio.create_task(
                     web_refresh.scheduler_loop(app.state.sessionmaker, config, tasks),
                     name="documentos-web",
+                ),
+                asyncio.create_task(
+                    sources_sync.scheduler_loop(app.state.sources), name="origenes"
                 ),
             ]
             if settings.environment != "test"
@@ -188,6 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         config_transfer.router,
         config_models.router,
         documents.router,
+        sources.router,
         categories.router,
         documents.public_router,
         appearance.router,

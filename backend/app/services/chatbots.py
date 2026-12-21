@@ -17,6 +17,7 @@ from app.db.models import (
     Chatbot,
     Conversation,
     Document,
+    DocumentSource,
     SystemPromptVersion,
     utcnow,
 )
@@ -241,6 +242,7 @@ async def delete_chatbot(session: AsyncSession, chatbot: Chatbot) -> None:
             "Solo se puede borrar un chatbot sin documentos ni conversaciones: borra sus "
             "documentos o, si tiene conversaciones, desactívalo"
         )
+    await session.execute(delete(DocumentSource).where(DocumentSource.chatbot_id == chatbot.id))
     await session.execute(delete(Category).where(Category.chatbot_id == chatbot.id))
     await session.execute(
         delete(SystemPromptVersion).where(SystemPromptVersion.chatbot_id == chatbot.id)

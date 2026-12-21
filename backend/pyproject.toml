@@ -26,6 +26,7 @@ dependencies = [
     "python-docx>=1.2.0",
     "python-multipart>=0.0.34",
     "python-pptx>=1.0.2",
+    "smbprotocol>=1.17.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "trafilatura>=2.4.0",
     "tzdata>=2025.2",
@@ -70,7 +71,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["alembic/"]
 
 [[tool.mypy.overrides]]
-module = ["sentence_transformers.*", "ldap3.*", "openpyxl.*", "odf.*", "boto3.*", "botocore.*"]
+module = ["sentence_transformers.*", "ldap3.*", "openpyxl.*", "odf.*", "boto3.*", "botocore.*", "smbclient.*", "smbprotocol.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

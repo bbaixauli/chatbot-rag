@@ -51,7 +51,8 @@ def member_name(info: zipfile.ZipInfo) -> str:
         return raw.decode("cp850")
 
 
-def _is_system(path: PurePosixPath) -> bool:
+def is_system_path(path: PurePosixPath) -> bool:
+    """Ficheros y carpetas que añaden los sistemas operativos (o están ocultos)."""
     parts = path.parts
     return (
         any(part in _SYSTEM_DIRECTORIES or part.startswith(".") for part in parts)
@@ -73,7 +74,7 @@ def members(archive: zipfile.ZipFile) -> Iterator[ArchiveMember]:
             continue
         name = member_name(info).replace("\\", "/")
         path = PurePosixPath(name)
-        if _is_system(path):
+        if is_system_path(path):
             continue
         if info.flag_bits & _ENCRYPTED_FLAG:
             yield ArchiveMember(name, error="Está protegido con contraseña dentro del ZIP")

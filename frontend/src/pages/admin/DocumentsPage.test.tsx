@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Category, DocumentItem, IndexStats, UploadResult } from '../../api/documents'
+import type { DocumentSource } from '../../api/sources'
 import { health, jsonResponse, mockApi, renderApp } from '../../test/utils'
 import { formatBytes } from '../../utils/format'
 
@@ -939,5 +940,193 @@ describe('DocumentsPage', () => {
     renderApp('/admin/prompt')
     await userEvent.click(await screen.findByRole('link', { name: 'Documentos' }))
     expect(await screen.findByRole('heading', { name: 'Documentos' })).toBeVisible()
+  })
+})
+
+describe('Orígenes sincronizados (#179)', () => {
+  const source = (patch: Partial<DocumentSource> = {}): DocumentSource => ({
+    id: 7,
+    name: 'Normativa',
+    kind: 'smb',
+    location: '\\\\servidor\\docs\\normativa',
+    username: 'DOM\\lector',
+    password_set: true,
+    recursive: true,
+    category_mode: 'folders',
+    category_id: null,
+    use_filename: false,
+    enabled: true,
+    interval_hours: 24,
+    syncing: false,
+    last_sync_at: '2026-12-21T10:00:00Z',
+    last_error: null,
+    last_stats: {
+      files: 12,
+      added: 2,
+      updated: 1,
+      moved: 0,
+      missing: 1,
+      removed: 0,
+      duplicates: 0,
+      unsupported: 3,
+      errors: [{ path: 'grande.pdf', error: 'Supera el tamaño máximo de subida (50 MB)' }],
+    },
+    documents: 11,
+    created_by: 'admin',
+    created_at: '2026-12-20T10:00:00Z',
+    ...patch,
+  })
+
+  it('muestra cada origen con su última revisión y lo revisa ahora', async () => {
+    let current = source()
+    const synced: string[] = []
+    documentsApi([doc('a', 'bases.md', { origin_id: 7, origin_path: 'Becas/bases.md' })], {
+      'GET /admin/sources': () => jsonResponse([current]),
+      'POST /admin/sources/7/sync': (_init, url) => {
+        synced.push(url)
+        current = { ...current, syncing: true }
+        return jsonResponse({ queued: true }, 202)
+      },
+    })
+    renderApp('/admin/documents')
+
+    const sources = await screen.findByRole('region', { name: 'Orígenes sincronizados' })
+    const [item] = await within(sources).findAllByRole('listitem')
+    expect(item).toHaveTextContent(
+      'Normativa · Carpeta compartida (SMB) · \\\\servidor\\docs\\normativa · 11 documentos',
+    )
+    expect(item).toHaveTextContent(
+      /Revisado el .*: 12 ficheros, 2 nuevos, 1 cambiado, 1 sin encontrar\./,
+    )
+    expect(within(item).getByText('1 fichero no se ha podido añadir:')).toBeVisible()
+    expect(item).toHaveTextContent('grande.pdf: Supera el tamaño máximo de subida (50 MB)')
+    expect(await screen.findByText('Origen «Normativa»: Becas/bases.md')).toBeVisible()
+
+    await userEvent.click(within(item).getByRole('button', { name: 'Revisar ahora' }))
+    expect(await within(item).findByRole('button', { name: 'Revisando…' })).toBeDisabled()
+    expect(synced).toHaveLength(1)
+  })
+
+  it('añade un origen tras probar la conexión', async () => {
+    const created: unknown[] = []
+    const tested: unknown[] = []
+    let list: DocumentSource[] = []
+    documentsApi(
+      [],
+      {
+        'GET /admin/sources': () => jsonResponse(list),
+        'POST /admin/sources/test': (init) => {
+          tested.push(JSON.parse(init!.body as string))
+          return jsonResponse({
+            ok: true,
+            detail: 'Conectado: 25 ficheros.',
+            files: ['a.pdf', 'Becas/b.pdf'],
+            total: 25,
+          })
+        },
+        'POST /admin/sources': (init) => {
+          created.push(JSON.parse(init!.body as string))
+          list = [source({ name: 'Becas', documents: 0, last_sync_at: null, last_stats: null })]
+          return jsonResponse(list[0], 201)
+        },
+      },
+      [rrhh],
+    )
+    renderApp('/admin/documents')
+
+    const sources = await screen.findByRole('region', { name: 'Orígenes sincronizados' })
+    expect(within(sources).getByText('Todavía no hay orígenes.')).toBeVisible()
+    await userEvent.click(within(sources).getByRole('button', { name: 'Añadir un origen' }))
+    const form = within(sources).getByRole('form', { name: 'Añadir un origen' })
+    await userEvent.type(within(form).getByLabelText('Nombre'), 'Becas')
+    const location = within(form).getByLabelText('Carpeta')
+    expect(location).toHaveAccessibleDescription(/\\\\servidor\\documentos\\normativa/)
+    await userEvent.type(location, '//servidor/docs/becas')
+    await userEvent.type(within(form).getByLabelText('Usuario'), 'lector')
+    await userEvent.type(within(form).getByLabelText('Contraseña'), 'clave')
+    await userEvent.selectOptions(
+      within(form).getByLabelText('Categoría de los ficheros sueltos'),
+      'Recursos humanos',
+    )
+    await userEvent.click(within(form).getByRole('button', { name: 'Probar conexión' }))
+
+    const status = await within(form).findByRole('status')
+    expect(status).toHaveTextContent('Conectado: 25 ficheros.a.pdfBecas/b.pdf… y 23 más.')
+    expect(tested[0]).toMatchObject({ location: '//servidor/docs/becas', password: 'clave' })
+
+    // Una categoría fija obliga a elegirla.
+    await userEvent.selectOptions(
+      within(form).getByLabelText('Categoría de los documentos'),
+      'Una categoría para todos',
+    )
+    await userEvent.selectOptions(within(form).getByLabelText('Categoría'), 'Sin categoría')
+    expect(within(form).getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    await userEvent.selectOptions(within(form).getByLabelText('Categoría'), 'Recursos humanos')
+    await userEvent.click(within(form).getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]).toMatchObject({
+      name: 'Becas',
+      kind: 'smb',
+      username: 'lector',
+      password: 'clave',
+      category_mode: 'fixed',
+      category_id: 1,
+      interval_hours: 24,
+    })
+    expect(await within(sources).findByText(/Todavía no se ha revisado/)).toBeVisible()
+  })
+
+  it('al eliminar un origen pregunta si se borran sus documentos', async () => {
+    const deleted: string[] = []
+    documentsApi([], {
+      'GET /admin/sources': () => jsonResponse(deleted.length ? [] : [source()]),
+      'DELETE /admin/sources/7*': (_init, url) => {
+        deleted.push(url)
+        return new Response(null, { status: 204 })
+      },
+    })
+    renderApp('/admin/documents')
+
+    const sources = await screen.findByRole('region', { name: 'Orígenes sincronizados' })
+    await userEvent.click(await within(sources).findByRole('button', { name: 'Eliminar' }))
+    const confirm = within(sources).getByRole('group', {
+      name: '¿Eliminar el origen «Normativa»? Tiene 11 documentos.',
+    })
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: 'Eliminar también sus documentos' }),
+    )
+
+    await waitFor(() => expect(deleted).toHaveLength(1))
+    expect(deleted[0]).toContain('delete_documents=true')
+    expect(await within(sources).findByText('Todavía no hay orígenes.')).toBeVisible()
+  })
+
+  it('edita un origen conservando la contraseña guardada', async () => {
+    const updated: unknown[] = []
+    documentsApi([], {
+      'GET /admin/sources': () => jsonResponse([source()]),
+      'PATCH /admin/sources/7': (init) => {
+        updated.push(JSON.parse(init!.body as string))
+        return jsonResponse(source({ interval_hours: 6 }))
+      },
+    })
+    renderApp('/admin/documents')
+
+    const sources = await screen.findByRole('region', { name: 'Orígenes sincronizados' })
+    await userEvent.click(
+      await within(sources).findByRole('button', { name: 'Editar «Normativa»' }),
+    )
+    const form = within(sources).getByRole('form', { name: 'Editar «Normativa»' })
+    expect(within(form).getByLabelText('Contraseña')).toHaveAccessibleDescription(
+      'Hay una contraseña guardada: déjalo vacío para conservarla.',
+    )
+    const interval = within(form).getByLabelText('Revisar cada (horas)')
+    await userEvent.clear(interval)
+    await userEvent.type(interval, '6')
+    await userEvent.click(within(form).getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() => expect(updated).toHaveLength(1))
+    expect(updated[0]).toMatchObject({ interval_hours: 6, password: '' })
   })
 })

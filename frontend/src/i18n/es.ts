@@ -981,6 +981,90 @@ export const t = {
       `¿Eliminar «${name}»? El asistente dejará de usarlo en sus respuestas.`,
     actionError: 'No se pudo completar la acción.',
   },
+  sources: {
+    title: 'Orígenes sincronizados',
+    description:
+      'Carpetas compartidas de la red o del servidor cuyos documentos se añaden y se revisan periódicamente: los nuevos se dan de alta, los que cambian se reindexan y los que desaparecen se borran tras faltar en varias revisiones seguidas.',
+    add: 'Añadir un origen',
+    empty: 'Todavía no hay orígenes.',
+    kinds: { smb: 'Carpeta compartida (SMB)', local: 'Carpeta del servidor' } as Record<
+      string,
+      string
+    >,
+    fields: {
+      name: 'Nombre',
+      kind: 'Tipo',
+      location: 'Carpeta',
+      username: 'Usuario',
+      password: 'Contraseña',
+      recursive: 'Incluir las subcarpetas',
+      categoryMode: 'Categoría de los documentos',
+      category: 'Categoría',
+      rootCategory: 'Categoría de los ficheros sueltos',
+      useFilename: 'Usar el nombre del fichero como título',
+      interval: 'Revisar cada (horas)',
+      enabled: 'Revisar periódicamente',
+    },
+    hints: {
+      smb: 'Por ejemplo \\\\servidor\\documentos\\normativa. Si el servidor usa otro puerto: \\\\servidor:1445\\documentos.',
+      local:
+        'Ruta dentro de la carpeta habilitada en el servidor (CHATBOT_SOURCES_LOCAL_ROOT), por ejemplo normativa.',
+      username: 'DOMINIO\\usuario o usuario. Vacío: como invitado.',
+      passwordSaved: 'Hay una contraseña guardada: déjalo vacío para conservarla.',
+      clearPassword: 'Quitar la contraseña guardada',
+      folders: 'Como en los ZIP: Normativa/Becas → «Normativa - Becas», que se crea si no existe.',
+    },
+    modes: {
+      folders: 'Según las carpetas',
+      fixed: 'Una categoría para todos',
+      none: 'Sin categoría',
+    } as Record<string, string>,
+    test: 'Probar conexión',
+    testing: 'Probando…',
+    testMore: (n: number) => `… y ${n} más.`,
+    save: 'Guardar',
+    saving: 'Guardando…',
+    cancel: 'Cancelar',
+    edit: (name: string) => `Editar «${name}»`,
+    editShort: 'Editar',
+    sync: 'Revisar ahora',
+    syncing: 'Revisando…',
+    remove: 'Eliminar',
+    confirmRemove: (name: string, documents: number) =>
+      documents
+        ? `¿Eliminar el origen «${name}»? Tiene ${documents} ${documents === 1 ? 'documento' : 'documentos'}.`
+        : `¿Eliminar el origen «${name}»?`,
+    removeWithDocuments: 'Eliminar también sus documentos',
+    removeKeepDocuments: 'Conservar los documentos',
+    documents: (n: number) => `${n} ${n === 1 ? 'documento' : 'documentos'}`,
+    disabled: 'Revisión periódica desactivada',
+    never: 'Todavía no se ha revisado.',
+    lastSync: (date: string) => `Revisado el ${date}`,
+    stats: (s: {
+      files: number
+      added: number
+      updated: number
+      moved: number
+      removed: number
+      missing: number
+      duplicates: number
+    }) =>
+      [
+        `${s.files} ${s.files === 1 ? 'fichero' : 'ficheros'}`,
+        s.added && `${s.added} ${s.added === 1 ? 'nuevo' : 'nuevos'}`,
+        s.updated && `${s.updated} ${s.updated === 1 ? 'cambiado' : 'cambiados'}`,
+        s.moved && `${s.moved} ${s.moved === 1 ? 'movido' : 'movidos'}`,
+        s.removed && `${s.removed} ${s.removed === 1 ? 'borrado' : 'borrados'}`,
+        s.missing && `${s.missing} sin encontrar`,
+        s.duplicates && `${s.duplicates} ${s.duplicates === 1 ? 'duplicado' : 'duplicados'}`,
+      ]
+        .filter(Boolean)
+        .join(', ') + '.',
+    fileErrors: (n: number) =>
+      `${n} ${n === 1 ? 'fichero no se ha podido' : 'ficheros no se han podido'} añadir:`,
+    error: 'No se pudo completar la acción.',
+    origin: (name: string) => `Origen «${name}»`,
+  },
   categories: {
     title: 'Categorías',
     description:
