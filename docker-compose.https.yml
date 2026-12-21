@@ -11,13 +11,14 @@ services:
       CHATBOT_DOMAIN: ${CHATBOT_DOMAIN:?Define CHATBOT_DOMAIN (nombre o IP del servidor) en .env}
       CHATBOT_TLS: ${CHATBOT_TLS:-interno}
       CHATBOT_HTTPS_PORT: ${CHATBOT_HTTPS_PORT:-443}
-      CHATBOT_HTTP_REDIRECT_PORT: ${CHATBOT_HTTP_REDIRECT_PORT:-80}
+      # Sin CHATBOT_HTTP_REDIRECT_PORT, el puerto HTTP de siempre (CHATBOT_HTTP_PORT) o el 80.
+      CHATBOT_HTTP_REDIRECT_PORT: ${CHATBOT_HTTP_REDIRECT_PORT:-${CHATBOT_HTTP_PORT:-80}}
       CHATBOT_HSTS_MAX_AGE: ${CHATBOT_HSTS_MAX_AGE:-31536000}
     ports:
       # Mismo puerto dentro y fuera: las redirecciones de HTTP a HTTPS lo incluyen.
       - "${CHATBOT_HTTP_BIND:-0.0.0.0}:${CHATBOT_HTTPS_PORT:-443}:${CHATBOT_HTTPS_PORT:-443}"
       - "${CHATBOT_HTTP_BIND:-0.0.0.0}:${CHATBOT_HTTPS_PORT:-443}:${CHATBOT_HTTPS_PORT:-443}/udp"
-      - "${CHATBOT_HTTP_BIND:-0.0.0.0}:${CHATBOT_HTTP_REDIRECT_PORT:-80}:${CHATBOT_HTTP_REDIRECT_PORT:-80}"
+      - "${CHATBOT_HTTP_BIND:-0.0.0.0}:${CHATBOT_HTTP_REDIRECT_PORT:-${CHATBOT_HTTP_PORT:-80}}:${CHATBOT_HTTP_REDIRECT_PORT:-${CHATBOT_HTTP_PORT:-80}}"
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       # Certificado de la organización (CHATBOT_TLS=certificado): cert.pem y key.pem.
