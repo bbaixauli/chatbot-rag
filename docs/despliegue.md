@@ -377,6 +377,13 @@ cola (`CHATBOT_VECTOR_STORE`, `CHATBOT_QDRANT_*`, `CHATBOT_TASK_RUNNER`, `CHATBO
   ofrece «Reindexar todo ahora» y *Documentos* avisa mientras queden documentos indexados con la
   configuración anterior. No se permite el cambio mientras haya documentos indexándose.
 - Los workers de indexación leen la configuración antes de cada documento.
+- Los **campos de modelo** (chat, embeddings, OCR, resúmenes y revisor de la auditoría) son un
+  desplegable con los modelos que devuelve `GET /v1/models` del servidor, con la URL y la clave
+  escritas en el formulario aunque no se hayan guardado (**Actualizar la lista** la vuelve a
+  pedir). LiteLLM la responde con una clave normal, sin acceso a su administración. La lista
+  no dice para qué sirve cada modelo, así que salen todos. «Otro» permite escribir un nombre
+  que no esté. Si el servidor no responde, o con embeddings locales, el campo es de texto.
+  También por API: `POST /admin/config/{grupo}/models`, con los valores del formulario.
 - Los **documentos web** los descarga el backend desde su red al añadirlos; la
   **actualización periódica** la programa el backend y la hacen los workers (o el propio
   backend, sin ellos). Todos esos contenedores tienen que poder resolver y alcanzar las

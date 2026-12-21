@@ -625,8 +625,9 @@ describe('ConfigPage', () => {
     expect(enabled).not.toBeChecked()
     expect(ocr.queryByLabelText('Modelo con visión')).toBeNull()
     await userEvent.click(enabled)
+    // Sin lista de modelos (no hay servidor en la prueba), se escribe el nombre.
     expect(ocr.getByLabelText('Modelo con visión')).toHaveAccessibleDescription(
-      'Debe admitir imágenes. Vacío: el modelo del chat.',
+      /Debe admitir imágenes\. Vacío: el modelo del chat\.$/,
     )
     expect(ocr.getByLabelText('Páginas con menos caracteres de texto que')).toHaveValue(100)
     await userEvent.type(ocr.getByLabelText('Modelo con visión'), 'qwen-vl')
@@ -965,6 +966,98 @@ describe('ConfigPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No se pudo cargar la configuración.',
     )
+  })
+})
+
+describe('Selector de modelos', () => {
+  const models = (names: string[], detail: string | null = null) =>
+    jsonResponse({ models: names, server: 'http://ia:4000/v1', detail })
+
+  it('elige el modelo entre los del servidor o escribe otro', async () => {
+    const asked: ConfigChanges[] = []
+    const { sent } = configApi({
+      'POST /admin/config/llm/models': (init) => {
+        asked.push(JSON.parse(init!.body as string) as ConfigChanges)
+        return models(['llama3.1', 'qwen3', 'bge-m3'])
+      },
+      'POST /admin/config/embeddings/models': () => models(['bge-m3']),
+      'POST /admin/config/ocr/models': () => models(['bge-m3']),
+    })
+    renderApp('/admin/config')
+    const llm = await section('Modelo de lenguaje')
+
+    const select = await llm.findByRole('combobox', { name: 'Modelo' })
+    expect(select).toHaveValue('llama3.1')
+    expect(select).toHaveAccessibleDescription(/3 modelos en el servidor\./)
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['llama3.1', 'qwen3', 'bge-m3', 'Otro (escribir el nombre)…'])
+    await userEvent.selectOptions(select, 'qwen3')
+
+    // «Otro»: un campo de texto con el foco, y se puede volver a la lista.
+    await userEvent.selectOptions(select, 'Otro (escribir el nombre)…')
+    const input = llm.getByRole('textbox', { name: 'Modelo' })
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('qwen3')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'mistral')
+    await userEvent.click(llm.getByRole('button', { name: 'Elegir de la lista' }))
+    const back = llm.getByRole('combobox', { name: 'Modelo' })
+    expect(back).toHaveValue('mistral')
+    expect(within(back).getByRole('option', { name: 'mistral (no está en el servidor)' })).toBe(
+      within(back).getAllByRole('option')[0],
+    )
+    expect(back).toHaveAccessibleDescription(/«mistral» no está en la lista del servidor/)
+
+    // La lista se vuelve a pedir con la URL escrita, sin guardarla.
+    await userEvent.clear(llm.getByLabelText('URL del servidor'))
+    await userEvent.type(llm.getByLabelText('URL del servidor'), 'http://otro/v1')
+    await userEvent.click(llm.getByRole('button', { name: 'Actualizar la lista' }))
+    await waitFor(() => expect(asked).toHaveLength(2))
+    expect(asked[1].base_url).toBe('http://otro/v1')
+    expect(sent).toEqual([])
+
+    await userEvent.click(llm.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].body.model).toBe('mistral')
+  })
+
+  it('los modelos opcionales pueden quedar en el del chat', async () => {
+    const { sent } = configApi({
+      'POST /admin/config/*': (_init, url) =>
+        url.endsWith('/models') ? models(['llama3.1', 'qwen2.5-vl']) : jsonResponse({}, 404),
+    })
+    renderApp('/admin/config')
+    const ocr = await section('OCR')
+    await userEvent.click(
+      ocr.getByLabelText('Reconocer el texto de las páginas escaneadas y de las imágenes'),
+    )
+
+    const select = await ocr.findByRole('combobox', { name: 'Modelo con visión' })
+    expect(select).toHaveValue('')
+    expect(within(select).getAllByRole('option')[0]).toHaveTextContent('El mismo que el chat')
+    await userEvent.selectOptions(select, 'qwen2.5-vl')
+    await userEvent.click(ocr.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].body.model).toBe('qwen2.5-vl')
+  })
+
+  it('sin lista, se escribe el nombre y se explica por qué', async () => {
+    configApi({
+      'POST /admin/config/llm/models': () => models([], 'El servidor responde 401.'),
+    })
+    renderApp('/admin/config')
+    const llm = await section('Modelo de lenguaje')
+
+    const input = await llm.findByRole('textbox', { name: 'Modelo' })
+    await waitFor(() =>
+      expect(input).toHaveAccessibleDescription(
+        /No se ha podido obtener la lista de modelos: El servidor responde 401\. Escribe/,
+      ),
+    )
+    expect(input).toHaveValue('llama3.1')
   })
 })
 
