@@ -24,7 +24,11 @@ services:
     # No se publica ningún puerto: solo nginx accede al backend.
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        # Proxy que inspecciona TLS al construir (ver docs/despliegue.md, «Construir detrás de un proxy»).
+        CA_PROXY: ${CHATBOT_BUILD_CA_PROXY:-}
     image: chatbot-rag-frontend:${CHATBOT_IMAGE_TAG:-latest}
     environment:
       CHATBOT_MAX_BODY_SIZE: ${CHATBOT_MAX_BODY_SIZE:-60m}

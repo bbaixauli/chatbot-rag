@@ -1,6 +1,15 @@
 # Imagen del frontend: compila la SPA y la sirve con nginx, que redirige /api al backend.
 FROM node:26-alpine AS build
 WORKDIR /app
+# Red con un proxy que inspecciona TLS (opcional, ver docs/despliegue.md, «Construir detrás de
+# un proxy»): CA en docker/ca/*.crt o, con --build-arg CA_PROXY=host:puerto, la que presente el
+# proxy para CA_HOST. Sin ellas, npm usa solo las CA públicas, como siempre.
+ARG CA_PROXY=""
+ARG CA_HOST=registry.npmjs.org
+RUN --mount=type=bind,source=docker,target=/tmp/docker \
+    CA_PROXY="$CA_PROXY" CA_HOST="$CA_HOST" \
+    node /tmp/docker/ca-corporativa.mjs /tmp/docker/ca /usr/local/share/ca-npm.pem
+ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-npm.pem
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
