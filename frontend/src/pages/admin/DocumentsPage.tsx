@@ -25,11 +25,13 @@ import {
   type DocumentStatus,
   type UploadResult,
 } from '../../api/documents'
+import { listSources, SOURCES_KEY } from '../../api/sources'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
 import { formatBytes } from '../../utils/format'
 import { useSelectedChatbot } from './chatbot'
 import { CategoryManager } from './CategoryManager'
+import { SourcesManager } from './SourcesManager'
 
 const DOCUMENTS_KEY = ['admin', 'documents'] as const
 const STATS_KEY = ['admin', 'documents-stats'] as const
@@ -128,6 +130,11 @@ export function DocumentsPage() {
   })
   const categoryList = categories.data ?? []
   const categoryName = new Map(categoryList.map((c) => [c.id, c.name]))
+  const sources = useQuery({
+    queryKey: [...SOURCES_KEY, chatbot ?? null],
+    queryFn: () => listSources(chatbot),
+  })
+  const sourceName = new Map((sources.data ?? []).map((s) => [s.id, s.name]))
 
   const refresh = () =>
     Promise.all([
@@ -648,6 +655,8 @@ export function DocumentsPage() {
                           <TitleEditor document={d} onSaved={refresh} />
                           {d.source_url ? (
                             <SourceStatus document={d} url={d.source_url} />
+                          ) : d.origin_id != null ? (
+                            <OriginStatus document={d} name={sourceName.get(d.origin_id)} />
                           ) : (
                             d.title !== d.filename && (
                               <p
@@ -755,12 +764,31 @@ export function DocumentsPage() {
       </section>
 
       <CategoryManager chatbot={chatbot} categories={categoryList} onChanged={refresh} />
+      <SourcesManager chatbot={chatbot} categories={categoryList} onChanged={refresh} />
     </div>
   )
 }
 
 const formatDate = (value: string) =>
   new Date(value).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })
+
+/** Origen sincronizado de un documento (#179): de cuál viene, su ruta y si falta. */
+function OriginStatus({ document, name }: { document: DocumentItem; name?: string }) {
+  const notFound = document.source_not_found ?? 0
+  return (
+    <>
+      <p title={document.origin_path ?? undefined} className="truncate text-xs">
+        {name ? `${t.sources.origin(name)}: ` : ''}
+        {document.origin_path}
+      </p>
+      {document.source_error && (
+        <p className="text-xs text-aviso">
+          {notFound > 0 ? t.documents.notFound(notFound) : document.source_error}
+        </p>
+      )}
+    </>
+  )
+}
 
 /** Dirección de un documento web y estado de su actualización periódica. */
 function SourceStatus({ document, url }: { document: DocumentItem; url: string }) {

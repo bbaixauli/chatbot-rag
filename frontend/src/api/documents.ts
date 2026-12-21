@@ -30,6 +30,9 @@ export interface DocumentItem {
   source_error?: string | null
   /** Comprobaciones seguidas en las que no se ha encontrado (se borra al llegar al límite). */
   source_not_found?: number
+  /** Origen sincronizado del que viene (#179) y la ruta del fichero en él. */
+  origin_id?: number | null
+  origin_path?: string | null
   /** Resumen generado por el modelo (#64) y, si falló la última vez, el motivo. */
   summary?: string | null
   summary_error?: string | null

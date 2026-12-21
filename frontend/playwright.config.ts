@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ADMIN_PASSWORD } from './e2e/constants.ts'
+import { ADMIN_PASSWORD, SOURCES_DIR } from './e2e/constants.ts'
 
 // Puertos distintos a los de desarrollo para no chocar con `npm run dev`.
 const API_PORT = 8001
@@ -21,6 +21,8 @@ const backendEnv = (dir: string) => ({
   CHATBOT_LLM_PROVIDER: 'fake',
   CHATBOT_EMBEDDING_PROVIDER: 'fake',
   CHATBOT_ADMIN_PASSWORD: ADMIN_PASSWORD,
+  // Carpetas locales de los orígenes sincronizados (#179): los tests escriben en ella.
+  CHATBOT_SOURCES_LOCAL_ROOT: SOURCES_DIR,
   // Todos los tests comparten IP: sin límite de peticiones.
   CHATBOT_RATE_LIMIT_CHAT_PER_MINUTE: '0',
   CHATBOT_RATE_LIMIT_LOGIN_PER_MINUTE: '0',

@@ -21,7 +21,8 @@ from app.services.backends import build_file_store, build_vector_store, close_ve
 from app.services.documents import DocumentService
 from app.services.embeddings import ConfigurableEmbeddings
 from app.services.runtime_config import ConfigStore
-from app.services.tasks import INDEX_DOCUMENT, REFRESH_DOCUMENT, ArqTaskRunner
+from app.services.sources.sync import SourceSync
+from app.services.tasks import INDEX_DOCUMENT, REFRESH_DOCUMENT, SYNC_SOURCE, ArqTaskRunner
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,9 @@ async def startup(ctx: dict[str, Any]) -> None:
         ArqTaskRunner(ctx["redis"]),
         config,
         files=build_file_store(settings),
+    )
+    ctx["sources"] = SourceSync(
+        sessionmaker, ctx["documents"], config, settings, ArqTaskRunner(ctx["redis"])
     )
     logger.info("Worker de indexación preparado")
 
@@ -76,6 +80,15 @@ async def refresh_document(ctx: dict[str, Any], document_id: str) -> None:
     await documents.refresh(document_id)
 
 
+async def sync_source(ctx: dict[str, Any], source_id: str) -> None:
+    """Revisa un origen sincronizado (#179); lo que cambia se encola para indexarlo."""
+    config: ConfigStore = ctx["config"]
+    await config.reload()
+    apply_log_level(config.current.general.log_level)
+    sources: SourceSync = ctx["sources"]
+    await sources.sync(int(source_id))
+
+
 class WorkerSettings:
     """Configuración del worker (la lee el comando `arq`)."""
 
@@ -84,6 +97,7 @@ class WorkerSettings:
     functions = [  # noqa: RUF012
         func(index_document, name=INDEX_DOCUMENT),
         func(refresh_document, name=REFRESH_DOCUMENT),
+        func(sync_source, name=SYNC_SOURCE),
     ]
     on_startup = startup
     on_shutdown = shutdown

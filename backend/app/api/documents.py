@@ -65,6 +65,9 @@ class DocumentOut(BaseModel):
     source_changed_at: datetime | None = None
     source_error: str | None = None
     source_not_found: int = 0
+    # Origen sincronizado del que viene (#179) y la ruta del fichero en él.
+    origin_id: int | None = None
+    origin_path: str | None = None
     # Resumen generado por el modelo (#64) y, si falló la última vez, el motivo.
     summary: str | None = None
     summary_error: str | None = None

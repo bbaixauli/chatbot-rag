@@ -29,7 +29,9 @@ UPLOAD_TEMP = ".subida-"
 ARCHIVE_TEMP = ".zip-"
 REFRESH_TEMP = ".actualizacion-"
 DOWNLOAD_TEMP = ".descarga-"
-TEMP_PREFIXES = (UPLOAD_TEMP, ARCHIVE_TEMP, REFRESH_TEMP, DOWNLOAD_TEMP)
+# Ficheros descargados de un origen sincronizado (#179).
+ORIGIN_TEMP = ".origen-"
+TEMP_PREFIXES = (UPLOAD_TEMP, ARCHIVE_TEMP, REFRESH_TEMP, DOWNLOAD_TEMP, ORIGIN_TEMP)
 
 
 class FileStoreError(Exception):

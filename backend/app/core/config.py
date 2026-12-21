@@ -249,6 +249,10 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr | None = None
     # CA que firma el certificado del servidor S3, si es de la organización.
     s3_ca_cert_file: Path | None = None
+    # Orígenes sincronizados (#179): carpeta del contenedor dentro de la que pueden estar los
+    # orígenes de tipo «carpeta local» (recursos montados en el host). Sin ella, no se admiten
+    # (si no, la administración podría leer cualquier fichero del contenedor).
+    sources_local_root: Path | None = None
 
     # --- Valores iniciales (#42): recuperación (RAG)
     rag_enabled: bool = True

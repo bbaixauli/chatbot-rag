@@ -25,6 +25,8 @@ JobHandler = Callable[[str], Awaitable[None]]
 INDEX_DOCUMENT = "index_document"
 # Comprueba si ha cambiado un documento añadido por su dirección web (#79).
 REFRESH_DOCUMENT = "refresh_document"
+# Revisa un origen sincronizado de documentos (#179).
+SYNC_SOURCE = "sync_source"
 
 
 class TaskRunner(Protocol):

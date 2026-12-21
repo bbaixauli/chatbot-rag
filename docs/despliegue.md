@@ -862,6 +862,41 @@ docker compose exec backend python -m app.config reset --group llm   # sin --gro
 docker compose restart backend
 ```
 
+## Orígenes sincronizados
+
+Los orígenes (*Documentos → Orígenes sincronizados*) son carpetas cuyos documentos se añaden y se
+revisan periódicamente. La revisión la programa el backend y la hace quien atiende la cola: el
+propio backend o los workers.
+
+**Carpetas compartidas (SMB).** El backend se conecta él mismo con el usuario y la contraseña del
+origen (NTLM), sin montar nada en el servidor. El backend y los workers tienen que poder resolver
+el nombre del servidor y llegar a su puerto 445 (o el indicado: `\\servidor:1445\recurso`). Basta
+con un usuario con permiso de lectura. La contraseña se guarda cifrada con la clave derivada de
+`CHATBOT_SESSION_SECRET`, como las demás.
+
+**Carpetas del servidor.** Para leer un recurso montado en el host (por ejemplo, un NFS), se monta
+en los contenedores del backend y de los workers, de solo lectura, dentro de una carpeta que se
+habilita con `CHATBOT_SOURCES_LOCAL_ROOT`. Solo se admiten orígenes dentro de ella: sin esta
+variable, la administración podría leer cualquier fichero del contenedor. Por ejemplo, en un
+`docker-compose.override.yml`:
+
+```yaml
+services:
+  backend:
+    environment:
+      CHATBOT_SOURCES_LOCAL_ROOT: /origenes
+    volumes:
+      - /mnt/normativa:/origenes/normativa:ro
+  # Y lo mismo en `worker` si se usa docker-compose.escalado.yml.
+```
+
+El origen se da de alta con la carpeta `normativa`, relativa a `/origenes`.
+
+Los documentos que vienen de un origen muestran de cuál y su ruta. Su categoría la decide el
+origen: si se cambia a mano, la siguiente revisión la vuelve a poner. Un documento borrado a mano
+vuelve a darse de alta en la siguiente revisión si el fichero sigue en el origen. Al eliminar un
+origen se elige si se borran también sus documentos o se conservan como subidos a mano.
+
 ## Usuarios con LDAP
 
 El modo de acceso y la conexión con el directorio se configuran en *Administración →
