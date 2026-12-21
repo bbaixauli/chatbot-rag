@@ -86,6 +86,22 @@ export const checkConnection = (
     body: JSON.stringify(changes),
   })
 
+/** Modelos del servidor de un grupo, con los valores del formulario sin guardar. Si no hay
+ * lista, `detail` dice por qué (el nombre se escribe a mano). */
+export interface ConfigModels {
+  models: string[]
+  server: string | null
+  detail: string | null
+}
+
+export type ModelGroupName = 'llm' | 'embeddings' | 'ocr' | 'indexing' | 'audit'
+
+export const getConfigModels = (group: ModelGroupName, changes: ConfigChanges) =>
+  apiRequest<ConfigModels>(`/admin/config/${group}/models`, {
+    method: 'POST',
+    body: JSON.stringify(changes),
+  })
+
 /** Versión guardada de un grupo (#165), sin los secretos. */
 export interface ConfigVersion {
   id: number

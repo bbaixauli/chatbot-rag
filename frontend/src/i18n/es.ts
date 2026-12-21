@@ -356,6 +356,20 @@ export const t = {
     test: 'Probar conexión',
     testing: 'Probando…',
     testError: 'No se pudo hacer la prueba.',
+    models: {
+      refresh: 'Actualizar la lista',
+      loading: 'Cargando…',
+      default: 'El mismo que el chat',
+      other: 'Otro (escribir el nombre)…',
+      fromList: 'Elegir de la lista',
+      missing: (name: string) => `${name} (no está en el servidor)`,
+      missingNote: (name: string) =>
+        `«${name}» no está en la lista del servidor: comprueba el nombre.`,
+      count: (n: number) => `${n} ${n === 1 ? 'modelo' : 'modelos'} en el servidor.`,
+      unavailable: (detail: string) =>
+        `No se ha podido obtener la lista de modelos: ${detail} Escribe el nombre a mano.`,
+      error: 'No se ha podido obtener la lista de modelos. Escribe el nombre a mano.',
+    },
     fromEnv: 'Valores iniciales tomados del fichero .env.',
     updated: (by: string, at: string) =>
       `Guardado por ${by} el ${new Date(at).toLocaleString('es-ES', {

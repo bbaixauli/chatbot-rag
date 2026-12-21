@@ -38,6 +38,16 @@ test('prueba la conexión con los modelos configurados', async ({ page }) => {
 
   const llm = section(page, 'Modelo de lenguaje')
   await expect(llm.getByLabel('Proveedor')).toHaveValue('fake')
+  // Los modelos del servidor (los del simulado) en un desplegable.
+  const model = llm.getByRole('combobox', { name: 'Modelo', exact: true })
+  await expect(model).toHaveValue('llama3.1')
+  await expect(llm.getByText('3 modelos en el servidor.')).toBeVisible()
+  await expect(model.getByRole('option')).toHaveText([
+    'bge-m3',
+    'llama3.1',
+    'qwen2.5-vl',
+    'Otro (escribir el nombre)…',
+  ])
   await llm.getByRole('button', { name: 'Probar conexión' }).click()
   await expect(llm.getByRole('status')).toContainText('responde')
 

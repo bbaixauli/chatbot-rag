@@ -15,12 +15,14 @@ import {
   APP_CONFIG_KEY,
   checkConnection,
   getAppConfig,
+  getConfigModels,
   saveConfigGroup,
   type AppConfig,
   type ConfigChanges,
   type ConfigGroup,
   type ConfigGroupName,
   type ConfigSaveResult,
+  type ModelGroupName,
   type SecretState,
 } from '../../api/config'
 import { changeLocalPassword } from '../../api/admin'
@@ -31,10 +33,11 @@ import { AUTH_SESSION_KEY } from '../../auth/session'
 import { ConfigHistory } from './ConfigHistory'
 import { configHistoryKey } from './configValues'
 import { ConfigTransfer } from './ConfigTransfer'
+import { ModelField, type ModelList } from './ModelField'
 import { ADMIN_SESSION_KEY, useAdminSession } from './session'
 
 type FieldKind =
-  'text' | 'url' | 'number' | 'boolean' | 'provider' | 'select' | 'secret' | 'textarea'
+  'text' | 'url' | 'number' | 'boolean' | 'provider' | 'select' | 'secret' | 'textarea' | 'model'
 
 interface FieldSpec {
   name: string
@@ -90,7 +93,7 @@ const GROUPS: GroupSpec[] = [
       { name: 'provider', kind: 'provider' },
       { name: 'base_url', kind: 'url', visible: remoteProvider },
       { name: 'api_key', kind: 'secret', visible: remoteProvider },
-      { name: 'model', kind: 'text' },
+      { name: 'model', kind: 'model' },
       { name: 'temperature', kind: 'number', min: 0, max: 2, step: 0.1 },
       { name: 'timeout_seconds', kind: 'number', min: 1, step: 1 },
       { name: 'max_retries', kind: 'number', min: 0, integer: true },
@@ -132,7 +135,7 @@ const GROUPS: GroupSpec[] = [
       { name: 'provider', kind: 'provider' },
       { name: 'base_url', kind: 'url', optional: true, visible: remoteProvider },
       { name: 'api_key', kind: 'secret', visible: remoteProvider },
-      { name: 'model', kind: 'text' },
+      { name: 'model', kind: 'model' },
       { name: 'batch_size', kind: 'number', min: 1, integer: true },
     ],
   },
@@ -157,7 +160,7 @@ const GROUPS: GroupSpec[] = [
       { name: 'document_summary', kind: 'boolean', visible: contextPrefix },
       {
         name: 'summary_llm_model',
-        kind: 'text',
+        kind: 'model',
         optional: true,
         visible: (state) => contextPrefix(state) && state.values.document_summary === true,
       },
@@ -168,7 +171,7 @@ const GROUPS: GroupSpec[] = [
     testable: true,
     fields: [
       { name: 'enabled', kind: 'boolean' },
-      { name: 'model', kind: 'text', optional: true, visible: ocrEnabled },
+      { name: 'model', kind: 'model', optional: true, visible: ocrEnabled },
       { name: 'base_url', kind: 'url', optional: true, visible: ocrEnabled },
       { name: 'api_key', kind: 'secret', visible: ocrEnabled },
       { name: 'min_chars', kind: 'number', min: 0, max: 5000, integer: true, visible: ocrEnabled },
@@ -245,7 +248,7 @@ const GROUPS: GroupSpec[] = [
       { name: 'daily_time', kind: 'text', visible: dailyAudit },
       { name: 'max_per_run', kind: 'number', min: 1, max: 10000, integer: true },
       { name: 'use_llm', kind: 'boolean' },
-      { name: 'llm_model', kind: 'text', optional: true, visible: auditWithModel },
+      { name: 'llm_model', kind: 'model', optional: true, visible: auditWithModel },
       { name: 'llm_history_days', kind: 'number', min: 0, integer: true, visible: auditWithModel },
       { name: 'retention_days', kind: 'number', min: 0, integer: true },
       { name: 'retrieval_failure_threshold', kind: 'number', min: 0, integer: true },
@@ -647,6 +650,25 @@ function GroupForm(props: {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
   })
 
+  // Modelos del servidor para el campo de modelo: se piden al mostrarse el campo, con los
+  // valores del formulario (URL y clave sin guardar) y se vuelven a pedir con «Actualizar».
+  const modelField = spec.fields.find((field) => field.kind === 'model')
+  const modelShown = modelField !== undefined && (!modelField.visible || modelField.visible(state))
+  const modelQuery = useQuery({
+    queryKey: ['config-models', spec.name],
+    queryFn: () => getConfigModels(spec.name as ModelGroupName, toChanges(spec, state)),
+    enabled: modelShown,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const models: ModelList = {
+    names: modelQuery.data?.models ?? [],
+    detail: modelQuery.data?.detail ?? null,
+    failed: modelQuery.isError,
+    loading: modelQuery.isFetching,
+    refresh: () => void modelQuery.refetch(),
+  }
+
   const errors = validate(spec, state)
   const valid = Object.keys(errors).length === 0
   const dirty = isDirty(spec, group, state)
@@ -737,6 +759,7 @@ function GroupForm(props: {
                 state={state}
                 secret={group.values[field.name]}
                 providers={props.providers}
+                models={models}
                 reindex={group.reindex_fields.includes(field.name)}
                 error={showErrors ? errors[field.name] : undefined}
                 onChange={edit}
@@ -893,6 +916,7 @@ function Field(props: {
   state: FormState
   secret: unknown
   providers: string[]
+  models: ModelList
   reindex: boolean
   error?: string
   onChange: (change: (state: FormState) => FormState) => void
@@ -1025,6 +1049,22 @@ function Field(props: {
         </select>
         {description}
       </div>
+    )
+  }
+
+  if (field.kind === 'model') {
+    return (
+      <ModelField
+        id={id}
+        label={label}
+        value={typeof value === 'string' ? value : ''}
+        optional={field.optional === true}
+        models={props.models}
+        invalid={error !== undefined}
+        describedBy={describedBy}
+        description={description}
+        onChange={setValue}
+      />
     )
   }
 
