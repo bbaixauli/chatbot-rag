@@ -1,5 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import {
@@ -549,6 +557,29 @@ function GroupForm(props: {
     if (valid) action(toChanges(spec, state))
   }
 
+  /** Prueba de conexión con los valores del formulario, sin guardarlos. */
+  function runTest() {
+    if (test.isPending || (spec.testKind === 'url' && !testUrl.trim())) return
+    submitIfValid((changes) => {
+      if (spec.testKind === 'url') test.mutate({ ...changes, test_url: testUrl.trim() })
+      else if (spec.testUser && testUser.username.trim()) {
+        test.mutate({
+          ...changes,
+          test_username: testUser.username.trim(),
+          test_password: testUser.password,
+        })
+      } else test.mutate(changes)
+    })
+  }
+
+  /** Intro en un campo de prueba prueba, en vez de enviar el formulario: guardarlo vaciaría
+   * los secretos recién escritos y guardaría lo que solo se quería probar. */
+  function testOnEnter(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    runTest()
+  }
+
   return (
     <section
       aria-labelledby={headingId}
@@ -604,6 +635,7 @@ function GroupForm(props: {
                   autoComplete="off"
                   value={testUser.username}
                   onChange={(e) => setTestUser((u) => ({ ...u, username: e.target.value }))}
+                  onKeyDown={testOnEnter}
                   className="campo text-sm"
                 />
               </label>
@@ -614,6 +646,7 @@ function GroupForm(props: {
                   autoComplete="off"
                   value={testUser.password}
                   onChange={(e) => setTestUser((u) => ({ ...u, password: e.target.value }))}
+                  onKeyDown={testOnEnter}
                   className="campo text-sm"
                 />
               </label>
@@ -639,6 +672,7 @@ function GroupForm(props: {
                     setTestUrl(e.target.value)
                     test.reset()
                   }}
+                  onKeyDown={testOnEnter}
                   className="campo text-sm"
                 />
               </label>
@@ -646,9 +680,7 @@ function GroupForm(props: {
                 type="button"
                 className="btn btn-secundario"
                 disabled={test.isPending || !testUrl.trim()}
-                onClick={() =>
-                  submitIfValid((changes) => test.mutate({ ...changes, test_url: testUrl.trim() }))
-                }
+                onClick={runTest}
               >
                 {test.isPending ? t.config.testing : urlTexts.button}
               </button>
@@ -716,19 +748,7 @@ function GroupForm(props: {
               type="button"
               className="btn btn-secundario"
               disabled={test.isPending}
-              onClick={() =>
-                submitIfValid((changes) =>
-                  test.mutate(
-                    spec.testUser && testUser.username.trim()
-                      ? {
-                          ...changes,
-                          test_username: testUser.username.trim(),
-                          test_password: testUser.password,
-                        }
-                      : changes,
-                  ),
-                )
-              }
+              onClick={runTest}
             >
               {test.isPending
                 ? t.config.testing

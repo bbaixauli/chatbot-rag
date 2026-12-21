@@ -737,6 +737,59 @@ describe('ConfigPage', () => {
     expect(sent[0].body).toMatchObject({ proxy_mode: 'manual', proxy_url: 'http://proxy:3128' })
   })
 
+  it('Intro en un campo de prueba prueba, sin guardar ni perder lo escrito', async () => {
+    const tested: Record<string, unknown>[] = []
+    const { sent } = configApi({
+      'POST /admin/config/users/test': (init) => {
+        tested.push(JSON.parse(init!.body as string) as Record<string, unknown>)
+        return jsonResponse({ ok: false, detail: 'No se puede conectar con el directorio' })
+      },
+      'POST /admin/config/web/test': (init) => {
+        tested.push(JSON.parse(init!.body as string) as Record<string, unknown>)
+        return jsonResponse({ ok: true, detail: 'Se puede añadir: página web «A»' })
+      },
+    })
+    renderApp('/admin/config')
+
+    // Usuarios: con la contraseña de la cuenta de servicio recién escrita.
+    const users = await section('Usuarios')
+    await userEvent.selectOptions(users.getByLabelText('Acceso al chat'), 'ldap')
+    await userEvent.clear(users.getByLabelText('URL del directorio'))
+    await userEvent.type(users.getByLabelText('URL del directorio'), 'ldaps://dc:636')
+    await userEvent.type(users.getByLabelText('Base de búsqueda de usuarios'), 'ou=people,dc=x')
+    await userEvent.type(users.getByLabelText('Contraseña de la cuenta de servicio'), 'clave')
+    await userEvent.type(users.getByLabelText('Usuario de prueba'), 'ana')
+    await userEvent.type(users.getByLabelText('Contraseña de prueba'), 'secreta{Enter}')
+
+    expect(await users.findByText('No se puede conectar con el directorio')).toBeVisible()
+    expect(tested[0]).toMatchObject({
+      auth_mode: 'ldap',
+      ldap_bind_password: 'clave',
+      test_username: 'ana',
+      test_password: 'secreta',
+    })
+    expect(sent).toHaveLength(0)
+    expect(users.getByLabelText('Contraseña de la cuenta de servicio')).toHaveValue('clave')
+    expect(users.getByLabelText('Base de búsqueda de usuarios')).toHaveValue('ou=people,dc=x')
+    expect(users.getByLabelText('Contraseña de prueba')).toHaveValue('secreta')
+
+    // Documentos web: Intro en la dirección.
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const web = await section('Documentos web')
+    await userEvent.type(
+      web.getByRole('textbox', { name: 'Dirección que se prueba' }),
+      'https://intranet/a{Enter}',
+    )
+    expect(await web.findByText('Se puede añadir: página web «A»')).toBeVisible()
+    expect(tested[1]).toMatchObject({ test_url: 'https://intranet/a' })
+    expect(sent).toHaveLength(0)
+    // Sin dirección, Intro no hace nada.
+    await userEvent.clear(web.getByRole('textbox', { name: 'Dirección que se prueba' }))
+    await userEvent.type(web.getByRole('textbox', { name: 'Dirección que se prueba' }), '{Enter}')
+    expect(tested).toHaveLength(2)
+    expect(sent).toHaveLength(0)
+  })
+
   it('avisa si un secreto guardado no se puede descifrar', async () => {
     const config = appConfig()
     config.groups.llm.values.api_key = { configured: true, unreadable: true }
