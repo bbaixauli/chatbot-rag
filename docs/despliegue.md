@@ -305,9 +305,35 @@ que se publicarán: `docker compose config | grep published`.
 | `CHATBOT_UV_EXTRAS` | — | `local-embeddings` para incluir sentence-transformers en la imagen |
 | `CHATBOT_IMAGE_TAG` | `latest` | Etiqueta de las imágenes construidas |
 | `CHATBOT_TRUSTED_PROXIES` | — | IP o rangos del proxy HTTPS propio, para conocer la IP real de los clientes (ver [HTTPS](#https)) |
+| `CHATBOT_BUILD_CA_PROXY` | — | Proxy (`host:puerto`) del que tomar su CA al construir el frontend (ver [Construir detrás de un proxy](#construir-detrás-de-un-proxy)) |
 
 Con el proveedor de embeddings `local`, el modelo se descarga la primera vez en
 `/data/modelos` y se conserva entre reinicios.
+
+### Construir detrás de un proxy
+
+Al construir, el frontend descarga los paquetes de npm (registry.npmjs.org). Si el servidor
+sale a Internet por un proxy:
+
+- **El proxy** se indica a Docker en `~/.docker/config.json` (`"proxies": {"default":
+  {"httpProxy": …, "httpsProxy": …, "noProxy": …}}`), que lo pasa a la construcción, o con
+  `docker compose build --build-arg HTTPS_PROXY=http://proxy.ejemplo.org:8080`.
+- **Si además inspecciona TLS** (vuelve a firmar las conexiones con su propia CA), npm falla
+  con `unable to verify the first certificate` o `self-signed certificate in certificate
+  chain` hasta que la imagen confía en esa CA. Hay dos formas, y sin ninguna la construcción no
+  cambia (solo las CA públicas):
+  - **Su certificado en `frontend/docker/ca/`** (recomendada): la CA raíz del proxy en PEM,
+    con extensión `.crt` o `.pem` (la que se instala en los navegadores de la organización).
+    Esos ficheros no se suben al repositorio.
+  - **Tomarla del propio proxy**: `CHATBOT_BUILD_CA_PROXY=proxy.ejemplo.org:8080` en el `.env`
+    del proyecto (o `--build-arg CA_PROXY=…` con `docker build`). Al construir se conecta a
+    registry.npmjs.org por el proxy y añade el último certificado de la cadena que presenta,
+    si es una CA; si el proxy no la envía, la construcción se para y dice cuál falta para
+    copiarla en `frontend/docker/ca/`. Confía en lo que presente ese proxy, así que solo
+    debe usarse con el de la organización.
+
+La CA solo se usa en la etapa que compila la aplicación: no queda en la imagen final (nginx),
+y tampoco la dirección del proxy ni sus credenciales.
 
 ## Configuración de la aplicación
 

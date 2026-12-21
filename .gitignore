@@ -16,3 +16,7 @@ htmlcov/
 
 # Certificados HTTPS (docker-compose.https.yml)
 certs/
+
+# CA del proxy corporativo para construir el frontend (frontend/docker/ca/README.md)
+frontend/docker/ca/*
+!frontend/docker/ca/README.md
