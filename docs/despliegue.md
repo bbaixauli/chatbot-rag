@@ -290,11 +290,16 @@ La aplicación queda en `http://<servidor>:8080` y la administración en `/admin
 
 ### Opciones del compose
 
-Se definen como variables de entorno al ejecutar `docker compose` o en el propio `.env`:
+Se definen como variables de entorno al ejecutar `docker compose` o en el **`.env` de la
+carpeta del proyecto** (el que lee `docker compose` para sustituir las variables del compose).
+Si la configuración de la aplicación está en otro fichero (`CHATBOT_ENV_FILE`), estas
+variables **no se leen de él**: ese fichero solo llega como entorno al backend. Ponlas en el
+`.env` del proyecto o usa `docker compose --env-file <fichero> …`. Para comprobar los puertos
+que se publicarán: `docker compose config | grep published`.
 
 | Variable | Por defecto | Uso |
 |---|---|---|
-| `CHATBOT_HTTP_PORT` | `8080` | Puerto publicado |
+| `CHATBOT_HTTP_PORT` | `8080` | Puerto publicado. Con `docker-compose.https.yml` el frontend no se publica y este es el puerto HTTP de Caddy (que redirige a HTTPS) si no se indica `CHATBOT_HTTP_REDIRECT_PORT` |
 | `CHATBOT_HTTP_BIND` | `0.0.0.0` | Interfaz; usa `127.0.0.1` si hay un proxy HTTPS en el mismo servidor |
 | `CHATBOT_MAX_BODY_SIZE` | `60m` | Tamaño máximo de una petición en nginx (debe superar el tamaño máximo de subida de la configuración). Limita también el tamaño de los ZIP con varios documentos: súbelo si se van a subir ZIP grandes (por ejemplo `500m`). El backend también lo recibe: avisa al guardar un tamaño máximo de subida mayor y *Estado* lo señala |
 | `CHATBOT_UV_EXTRAS` | — | `local-embeddings` para incluir sentence-transformers en la imagen |
@@ -1064,9 +1069,29 @@ Este compose:
 | `CHATBOT_TLS` | `interno` | `interno` (autofirmado) o `certificado` (el de la organización) |
 | `CHATBOT_CERTS_DIR` | `./certs` | Directorio con `cert.pem` y `key.pem` (modo `certificado`) |
 | `CHATBOT_HTTPS_PORT` | `443` | Puerto HTTPS |
-| `CHATBOT_HTTP_REDIRECT_PORT` | `80` | Puerto HTTP (solo redirige a HTTPS) |
+| `CHATBOT_HTTP_REDIRECT_PORT` | `CHATBOT_HTTP_PORT` o `80` | Puerto HTTP (solo redirige a HTTPS). Sin indicarlo, se usa `CHATBOT_HTTP_PORT` si está definido y, si no, el 80 |
 | `CHATBOT_HTTP_BIND` | `0.0.0.0` | Interfaz en la que se publican los puertos |
 | `CHATBOT_HSTS_MAX_AGE` | `31536000` | Segundos durante los que el navegador solo usará HTTPS |
+
+**Otros puertos.** Por ejemplo, HTTPS en el 9443 y la redirección en el 9080 (útil si el 443
+y el 80 están ocupados o si Docker no tiene privilegios para puertos por debajo del 1024), en el
+`.env` del proyecto:
+
+```bash
+CHATBOT_HTTPS_PORT=9443
+CHATBOT_HTTP_REDIRECT_PORT=9080   # o CHATBOT_HTTP_PORT=9080
+```
+
+Caddy escucha dentro del contenedor en esos mismos puertos, así que la redirección los
+incluye (`http://chatbot.ejemplo.es:9080/` → `https://chatbot.ejemplo.es:9443/`). Los usuarios
+entran por `https://chatbot.ejemplo.es:9443`; `CHATBOT_DOMAIN` sigue siendo solo el nombre, sin
+el puerto. Antes de arrancar, `docker compose config | grep published` debe mostrar 9443 y
+9080 (si muestra 443 u 80, las variables no se están leyendo: ver
+[Opciones del compose](#opciones-del-compose)).
+
+> **Al actualizar:** si el `.env` ya tenía `CHATBOT_HTTP_PORT` (p. ej. `8080`) y se usa
+> `docker-compose.https.yml` sin `CHATBOT_HTTP_REDIRECT_PORT`, la redirección pasa a escuchar en
+> ese puerto en lugar del 80. Para mantener el 80, añade `CHATBOT_HTTP_REDIRECT_PORT=80`.
 
 **Red interna o DMZ.** Caddy no necesita salida a Internet (el backend sí necesita llegar al
 servidor de IA, como siempre). En el cortafuegos basta con abrir el puerto 443 hacia el
