@@ -13,6 +13,8 @@ services:
         required: true
     environment:
       CHATBOT_DATA_DIR: /data
+      # El mismo límite que nginx: el backend avisa si el tamaño máximo de subida lo supera.
+      CHATBOT_MAX_BODY_SIZE: ${CHATBOT_MAX_BODY_SIZE:-60m}
     volumes:
       - chatbot-data:/data
     # Permite usar host.docker.internal para un servidor de IA en el mismo equipo (Linux).

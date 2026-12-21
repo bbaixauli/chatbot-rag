@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { ADMIN_PASSWORD } from './constants.ts'
 
 // Configuración de la aplicación: cambia la de toda la instancia, así que va en su propio
@@ -102,4 +104,29 @@ test('no activa LDAP si el directorio no responde', async ({ page }) => {
   // Nada ha cambiado: el chat sigue siendo anónimo.
   await page.reload()
   await expect(section(page, 'Usuarios').getByLabel('Acceso al chat')).toHaveValue('none')
+})
+
+test('prueba una dirección web sin darla de alta (#162)', async ({ page }) => {
+  const server = http.createServer((_, response) => {
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    response.end(
+      '<html><head><title>Plan de movilidad</title></head><body><main>' +
+        '<h1>Plan de movilidad</h1><p>El plan regula el teletrabajo y los desplazamientos.</p>' +
+        '</main></body></html>',
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/movilidad`
+  try {
+    await login(page)
+    await openSection(page, 'Documentos')
+    const web = section(page, 'Documentos web')
+    await web.getByRole('textbox', { name: 'Dirección que se prueba' }).fill(url)
+    await web.getByRole('button', { name: 'Probar la dirección' }).click()
+    await expect(web.getByRole('status')).toContainText(
+      'Se puede añadir: página web «Plan de movilidad»',
+    )
+  } finally {
+    server.close()
+  }
 })

@@ -39,6 +39,9 @@ class StorageOut(BaseModel):
     free_bytes: int | None
     total_bytes: int | None
     low_disk: bool
+    upload_max_mb: int
+    proxy_limit_bytes: int | None
+    upload_exceeds_proxy: bool
 
 
 class VersionOut(BaseModel):
@@ -88,7 +91,14 @@ async def get_status(
     `refresh`, el índice y los embeddings se comprueban de nuevo (si no, como mucho una vez
     por minuto, como `/health`)."""
     health: HealthChecker = request.app.state.health
-    status = await installation_status(db, settings, health, _documents(request), refresh=refresh)
+    status = await installation_status(
+        db,
+        settings,
+        health,
+        _documents(request),
+        upload_max_mb=request.app.state.config.current.indexing.upload_max_mb,
+        refresh=refresh,
+    )
     storage = status.storage
     version = status.version
     return StatusOut(
@@ -112,6 +122,9 @@ async def get_status(
             free_bytes=storage.free_bytes,
             total_bytes=storage.total_bytes,
             low_disk=storage.low_disk,
+            upload_max_mb=storage.upload_max_mb,
+            proxy_limit_bytes=storage.proxy_limit_bytes,
+            upload_exceeds_proxy=storage.upload_exceeds_proxy,
         ),
         version=VersionOut(
             app=version.app,

@@ -44,6 +44,8 @@ interface GroupSpec {
   testable?: boolean
   /** La prueba de conexión admite además comprobar un usuario (directorio LDAP). */
   testUser?: boolean
+  /** Prueba propia (#162): `email`, un correo de prueba; `url`, descargar una dirección. */
+  testKind?: 'email' | 'url'
 }
 
 const remoteProvider = (state: FormState) => state.values.provider === 'openai'
@@ -213,6 +215,8 @@ const GROUPS: GroupSpec[] = [
   },
   {
     name: 'audit',
+    testable: true,
+    testKind: 'email',
     fields: [
       { name: 'enabled', kind: 'boolean' },
       { name: 'schedule', kind: 'select', options: ['hourly', 'daily'] },
@@ -246,6 +250,8 @@ const GROUPS: GroupSpec[] = [
   },
   {
     name: 'web',
+    testable: true,
+    testKind: 'url',
     fields: [
       { name: 'timeout_seconds', kind: 'number', min: 1, max: 300, integer: true },
       { name: 'allowed_domains', kind: 'text', optional: true },
@@ -486,6 +492,8 @@ function GroupForm(props: {
   const [showErrors, setShowErrors] = useState(false)
   const [result, setResult] = useState<ConfigSaveResult | null>(null)
   const [testUser, setTestUser] = useState({ username: '', password: '' })
+  const [testUrl, setTestUrl] = useState('')
+  const testUrlId = useId()
   const queryClient = useQueryClient()
 
   const save = useMutation({
@@ -500,7 +508,10 @@ function GroupForm(props: {
   })
   const test = useMutation({
     mutationFn: (changes: ConfigChanges) =>
-      checkConnection(spec.name as 'llm' | 'embeddings' | 'ocr' | 'users', changes),
+      checkConnection(
+        spec.name as 'llm' | 'embeddings' | 'ocr' | 'users' | 'audit' | 'web',
+        changes,
+      ),
   })
   const reindex = useMutation({
     mutationFn: reindexAll,
@@ -599,6 +610,41 @@ function GroupForm(props: {
           </fieldset>
         )}
 
+        {spec.testKind === 'url' && (
+          <fieldset className="flex flex-col gap-2 rounded border border-borde p-3">
+            <legend className="px-1 text-sm font-medium">{t.config.testUrl.legend}</legend>
+            <p id={`${testUrlId}-hint`} className="text-xs text-texto-secundario">
+              {t.config.testUrl.hint}
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex grow flex-col gap-1 text-sm">
+                {t.config.testUrl.label}
+                <input
+                  type="url"
+                  value={testUrl}
+                  placeholder="https://"
+                  aria-describedby={`${testUrlId}-hint`}
+                  onChange={(e) => {
+                    setTestUrl(e.target.value)
+                    test.reset()
+                  }}
+                  className="campo text-sm"
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-secundario"
+                disabled={test.isPending || !testUrl.trim()}
+                onClick={() =>
+                  submitIfValid((changes) => test.mutate({ ...changes, test_url: testUrl.trim() }))
+                }
+              >
+                {test.isPending ? t.config.testing : t.config.testUrl.button}
+              </button>
+            </div>
+          </fieldset>
+        )}
+
         {showErrors && !valid && (
           <p role="alert" className="text-sm text-error">
             {t.config.invalid}
@@ -653,8 +699,9 @@ function GroupForm(props: {
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {spec.testable && (
+          {spec.testable && spec.testKind !== 'url' && (
             <button
+              title={spec.testKind === 'email' ? t.config.testEmailHint : undefined}
               type="button"
               className="btn btn-secundario"
               disabled={test.isPending}
@@ -672,7 +719,11 @@ function GroupForm(props: {
                 )
               }
             >
-              {test.isPending ? t.config.testing : t.config.test}
+              {test.isPending
+                ? t.config.testing
+                : spec.testKind === 'email'
+                  ? t.config.testEmail
+                  : t.config.test}
             </button>
           )}
           <button type="submit" className="btn btn-primario" disabled={save.isPending || !dirty}>

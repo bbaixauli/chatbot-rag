@@ -20,6 +20,10 @@ export interface InstallationStatus {
     free_bytes: number | null
     total_bytes: number | null
     low_disk: boolean
+    /** Tamaño máximo de subida (MB) y límite de las peticiones del proxy (#162). */
+    upload_max_mb: number
+    proxy_limit_bytes: number | null
+    upload_exceeds_proxy: boolean
   }
   version: {
     app: string

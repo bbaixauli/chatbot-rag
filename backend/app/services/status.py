@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.body_size import exceeds_proxy_limit, parse_body_size
 from app.core.config import Settings
 from app.db.portable import ALEMBIC_TABLE, alembic_script
 from app.db.session import DATABASE_NOT_READY
@@ -56,6 +57,14 @@ class Storage:
     data_dir: str
     free_bytes: int | None
     total_bytes: int | None
+    # Tamaño máximo de subida (configuración) y límite de las peticiones del proxy (nginx,
+    # `CHATBOT_MAX_BODY_SIZE`; `None` si no se conoce).
+    upload_max_mb: int = 0
+    proxy_limit_bytes: int | None = None
+
+    @property
+    def upload_exceeds_proxy(self) -> bool:
+        return exceeds_proxy_limit(self.upload_max_mb, self.proxy_limit_bytes)
 
     @property
     def low_disk(self) -> bool:
@@ -90,6 +99,7 @@ class InstallationStatus:
             services.database == services.vector_store == services.embeddings == "ok"
             and self.indexing.error == 0
             and not self.storage.low_disk
+            and not self.storage.upload_exceeds_proxy
             and self.version.up_to_date
         )
 
@@ -125,14 +135,22 @@ def _disk(path: Path) -> tuple[int | None, int | None]:
     return usage.free, usage.total
 
 
-def storage(settings: Settings) -> Storage:
+def storage(settings: Settings, upload_max_mb: int = 0) -> Storage:
     if settings.file_store == "s3":
         endpoint = settings.s3_endpoint_url or "AWS S3"
         location = f"{endpoint} · bucket «{settings.s3_bucket}» · prefijo «{settings.s3_prefix}»"
     else:
         location = str(settings.uploads_dir)
     free, total = _disk(settings.data_dir)
-    return Storage(settings.file_store, location, str(settings.data_dir), free, total)
+    return Storage(
+        settings.file_store,
+        location,
+        str(settings.data_dir),
+        free,
+        total,
+        upload_max_mb,
+        parse_body_size(settings.max_body_size),
+    )
 
 
 async def installation_status(
@@ -141,6 +159,7 @@ async def installation_status(
     health: HealthChecker,
     documents: DocumentService,
     *,
+    upload_max_mb: int = 0,
     refresh: bool = False,
 ) -> InstallationStatus:
     """Estado actual. Con `refresh`, el índice y los embeddings se comprueban de nuevo."""
@@ -160,6 +179,6 @@ async def installation_status(
             error=by_status.get("error", 0),
             outdated=stats.outdated,
         ),
-        storage=await asyncio.to_thread(storage, settings),
+        storage=await asyncio.to_thread(storage, settings, upload_max_mb),
         version=Version(settings.version, revision, head),
     )

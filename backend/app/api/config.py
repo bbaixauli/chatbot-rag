@@ -23,6 +23,7 @@ from pydantic import BaseModel, SecretStr, ValidationError
 from app.api.admin import admin_enabled
 from app.api.deps import SettingsDep
 from app.core.auth import AdminDep
+from app.core.body_size import proxy_limit_warning
 from app.core.config import Settings
 from app.core.ldap_auth import (
     ConfigurableLdap,
@@ -31,15 +32,19 @@ from app.core.ldap_auth import (
 )
 from app.core.runtime_config import (
     GROUPS,
+    AuditConfig,
     ConfigGroup,
     EmbeddingConfig,
+    IndexingConfig,
     LlmConfig,
     OcrConfig,
     RuntimeConfig,
     TlsConfig,
     UsersConfig,
+    WebConfig,
 )
-from app.services.documents import DocumentService
+from app.services.audit import send_test_email
+from app.services.documents import DocumentService, UploadError
 from app.services.embeddings import Embeddings, build_embeddings
 from app.services.llm import ChatMessage as LLMMessage
 from app.services.llm import LLMError, build_llm_client
@@ -58,9 +63,11 @@ FAKE_PROVIDER = "fake"
 
 ConfigBody = Annotated[dict[str, Any], Body()]
 # Grupos con prueba de conexión.
-TESTABLE = ("llm", "embeddings", "ocr", "users")
+TESTABLE = ("llm", "embeddings", "ocr", "users", "audit", "web")
 # Credenciales opcionales para probar el inicio de sesión de un usuario del directorio.
 TEST_USER_FIELDS = ("test_username", "test_password")
+# Dirección que se descarga para probar los documentos web (#162).
+TEST_URL_FIELD = "test_url"
 
 
 class SecretOut(BaseModel):
@@ -233,6 +240,10 @@ async def update_config(
         warnings += await _check_users_change(request, settings, current, candidate, changed)
     if group in ("llm", "rag"):
         warnings += _window_warnings(store.current.replace_group(group, candidate))
+    if isinstance(candidate, IndexingConfig) and (
+        proxy := proxy_limit_warning(candidate.upload_max_mb, settings.max_body_size)
+    ):
+        warnings.append(proxy)
     if changed:
         await store.save(group, candidate, admin.username)
         logger.info(
@@ -266,18 +277,20 @@ def _window_warnings(config: RuntimeConfig) -> list[str]:
 
 @router.post("/{group}/test", response_model=TestOut)
 async def check_connection(
-    group: str, body: ConfigBody, _: AdminDep, request: Request, settings: SettingsDep
+    group: str, body: ConfigBody, admin: AdminDep, request: Request, settings: SettingsDep
 ) -> TestOut:
     """Prueba la conexión con los valores enviados (completados con los guardados).
 
     En `users` se puede enviar además `test_username` y `test_password` para comprobar el
-    inicio de sesión de un usuario (no se guardan).
+    inicio de sesión de un usuario (no se guardan). En `audit` se envía un correo de prueba y
+    en `web` se descarga `test_url` sin darla de alta (#162).
     """
     if group not in TESTABLE:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Este grupo no tiene prueba de conexión")
     store = _store(request)
     values = dict(body)
     test_user = [str(values.pop(field, "") or "") for field in TEST_USER_FIELDS]
+    test_url = str(values.pop(TEST_URL_FIELD, "") or "").strip()
     candidate = _candidate(group, store, settings, values)
     try:
         async with asyncio.timeout(TEST_TIMEOUT_SECONDS):
@@ -288,6 +301,10 @@ async def check_connection(
             config = store.current.replace_group(group, candidate)
             if isinstance(candidate, OcrConfig):
                 return await _check_ocr(_documents(request).transcriber(config))
+            if isinstance(candidate, AuditConfig):
+                return await _check_email(request, candidate, admin.username)
+            if isinstance(candidate, WebConfig):
+                return await _check_url(_documents(request), config, test_url)
             return await _check_embeddings(build_embeddings(config))
     except TimeoutError:
         return TestOut(ok=False, detail=f"Sin respuesta en {TEST_TIMEOUT_SECONDS:.0f} s")
@@ -355,6 +372,40 @@ async def _check_ocr(transcriber: Transcriber) -> TestOut:
     return TestOut(
         ok=True, detail=f"El modelo «{model}» reconoce en la página de prueba: «{sample}»"
     )
+
+
+async def _check_email(request: Request, config: AuditConfig, author: str) -> TestOut:
+    """Envía un correo de prueba con la configuración del formulario (#162)."""
+    if not config.smtp_host or not config.smtp_from or not config.recipients:
+        return TestOut(
+            ok=False,
+            detail="Indica el servidor SMTP, el remitente y los destinatarios para probarlo.",
+        )
+    try:
+        await send_test_email(request.app.state.audit, author, config)
+    except Exception as exc:
+        logger.info("Falló el correo de prueba de la auditoría", exc_info=True)
+        return TestOut(ok=False, detail=f"No se pudo enviar el correo: {exc or type(exc).__name__}")
+    return TestOut(ok=True, detail=f"Correo de prueba enviado a {', '.join(config.recipients)}.")
+
+
+async def _check_url(documents: DocumentService, config: RuntimeConfig, url: str) -> TestOut:
+    """Descarga una dirección con la configuración del formulario, sin darla de alta."""
+    if not url:
+        return TestOut(ok=False, detail="Escribe la dirección que quieres probar.")
+    try:
+        preview = await documents.preview_url(url, config)
+    except UploadError as exc:
+        return TestOut(ok=False, detail=str(exc))
+    detail = (
+        f"Se puede añadir: {preview.kind_label} «{preview.title}» ({preview.size_kb} KB, "
+        f"se guardaría como {preview.filename})"
+    )
+    if preview.url != url:
+        detail += f", tras redirigir a {preview.url}"
+    if preview.needs_ocr:
+        detail += ". Es una imagen: solo se puede indexar con el OCR activado"
+    return TestOut(ok=True, detail=f"{detail}.")
 
 
 async def _check_embeddings(embeddings: Embeddings) -> TestOut:

@@ -273,6 +273,12 @@ export const t = {
       freeValue: (free: string, total: string) => `${free} de ${total}`,
       unknown: 'No disponible',
       lowDisk: 'Queda poco espacio: la base de datos, el índice o las subidas pueden fallar.',
+      uploadLimit: 'Tamaño máximo de un fichero',
+      uploadLimitValue: (upload: string, proxy: string) => `${upload} (límite del proxy: ${proxy})`,
+      uploadLimitUnknown: (upload: string) =>
+        `${upload} (no se conoce el límite del proxy: CHATBOT_MAX_BODY_SIZE)`,
+      uploadExceedsProxy:
+        'Supera el límite del proxy: las subidas más grandes fallarán con un error 413. Sube CHATBOT_MAX_BODY_SIZE o reduce el tamaño máximo en Configuración → Documentos.',
       check: 'Revisar los originales',
       checkHint:
         'Busca subidas que no terminaron, ficheros que no son de ningún documento y documentos sin su original. Con S3 tiene que listar todo el bucket.',
@@ -352,6 +358,15 @@ export const t = {
       unreadable:
         'La clave guardada no se puede descifrar (ha cambiado CHATBOT_SESSION_SECRET): se usa la del fichero .env. Vuelve a introducirla.',
       clear: 'Quitar la clave guardada',
+    },
+    testEmail: 'Enviar correo de prueba',
+    testEmailHint:
+      'Envía un correo a los destinatarios con los valores del formulario, sin guardarlos.',
+    testUrl: {
+      legend: 'Probar una dirección',
+      hint: 'Descarga la dirección con los valores del formulario y dice qué se daría de alta, sin guardar nada.',
+      label: 'Dirección que se prueba',
+      button: 'Probar la dirección',
     },
     testUser: {
       legend: 'Probar con un usuario (opcional)',
