@@ -793,6 +793,62 @@ describe('DocumentsPage', () => {
     ])
   })
 
+  it('pone cada fichero de un ZIP en la categoría de sus carpetas (#178)', async () => {
+    const sent: FormData[] = []
+    const entry = (filename: string, category: string | null, created = false) => ({
+      filename,
+      archive: 'lote.zip',
+      document: doc(filename, filename),
+      duplicate: false,
+      error: null,
+      category,
+      category_created: created,
+      archive_root: 'Documentos',
+    })
+    documentsApi([], {
+      'POST /admin/documents': (init) => {
+        sent.push(init!.body as FormData)
+        return jsonResponse([
+          entry('Documentos/raiz.md', null),
+          entry('Documentos/Normativa/Becas/bases.md', 'Normativa - Becas', true),
+          entry('Documentos/Normativa/Becas/plazos.md', 'Normativa - Becas'),
+          entry('Documentos/RRHH/vacaciones.md', 'RRHH'),
+        ])
+      },
+    })
+    renderApp('/admin/documents')
+
+    const folders = await screen.findByRole('checkbox', {
+      name: 'En los ZIP, categoría según las carpetas',
+    })
+    expect(folders).toBeChecked()
+    expect(folders).toHaveAccessibleDescription(/Normativa\/Becas → «Normativa - Becas»/)
+    await userEvent.upload(screen.getByTestId('file-input'), file('lote.zip', 'PK'))
+
+    const uploads = await screen.findByRole('region', { name: 'Subidas' })
+    await waitFor(() => expect(within(uploads).getAllByRole('listitem')).toHaveLength(5))
+    expect(sent[0].get('folder_categories')).toBe('true')
+    expect(
+      within(uploads)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'lote.zipZIP: 4 ficheros subidos' +
+        'Todo el ZIP estaba dentro de la carpeta «Documentos»: no cuenta para las categorías.' +
+        'Categoría nueva: Normativa - Becas.',
+      'lote.zip › Documentos/raiz.mdSubido',
+      'lote.zip › Documentos/Normativa/Becas/bases.mdSubido en «Normativa - Becas» (categoría nueva)',
+      'lote.zip › Documentos/Normativa/Becas/plazos.mdSubido en «Normativa - Becas»',
+      'lote.zip › Documentos/RRHH/vacaciones.mdSubido en «RRHH»',
+    ])
+
+    // Desmarcada, no se pide.
+    await userEvent.click(folders)
+    await userEvent.upload(screen.getByTestId('file-input'), file('otro.zip', 'PK'))
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1].get('folder_categories')).toBeNull()
+  })
+
   it('rechaza en el navegador los tipos no admitidos y acepta arrastrar y soltar', async () => {
     const { api } = documentsApi([], {
       'POST /admin/documents': () =>

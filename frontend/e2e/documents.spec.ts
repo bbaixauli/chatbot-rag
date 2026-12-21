@@ -335,6 +335,29 @@ test('sube un ZIP con varios documentos a una categoría', async ({ page }) => {
   await expect(gastos).toContainText('Recursos humanos')
 })
 
+test('un ZIP con carpetas crea sus categorías (#178)', async ({ page }) => {
+  await openDocuments(page)
+  await expect(
+    page.getByRole('checkbox', { name: 'En los ZIP, categoría según las carpetas' }),
+  ).toBeChecked()
+  // Todo cuelga de «Documentos/», que no cuenta: Normativa/Becas → «Normativa - Becas».
+  await page.getByTestId('file-input').setInputFiles(fixture('carpetas.zip'))
+
+  const uploads = page.getByRole('region', { name: 'Subidas' })
+  const summary = uploads.getByRole('listitem').filter({ hasText: /^carpetas\.zipZIP/ })
+  await expect(summary).toContainText('ZIP: 2 ficheros subidos')
+  await expect(summary).toContainText('dentro de la carpeta «Documentos»')
+  await expect(summary).toContainText('Categoría nueva: Normativa - Becas.')
+  await expect(
+    uploads.getByRole('listitem').filter({ hasText: 'ayudas-comedor.md' }),
+  ).toContainText('Subido en «Normativa - Becas» (categoría nueva)')
+
+  const comedor = row(page, 'ayudas-comedor.md')
+  await expect(comedor.getByText('Indexado')).toBeVisible()
+  await expect(comedor).toContainText('Normativa - Becas')
+  await expect(row(page, 'ayudas-transporte.md')).toContainText('Normativa - Becas')
+})
+
 test('añade una página web por su dirección y la cita con un enlace a ella', async ({ page }) => {
   // Servidor web propio del test: el backend descarga de él.
   const html = `<html><head><title>Seguro de viaje | Intranet</title></head><body>

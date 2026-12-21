@@ -197,6 +197,15 @@ que un ZIP malicioso no llena el disco); el ZIP en sí no tiene límite propio, 
 (`CHATBOT_MAX_BODY_SIZE`, ver la [guía de despliegue](docs/despliegue.md)). Los nombres con
 acentos de los ZIP creados en Windows se leen bien aunque no estén en UTF-8.
 
+Con **«En los ZIP, categoría según las carpetas»** (marcada por defecto), cada fichero va a la
+categoría de sus carpetas, de la más cercana a la raíz a la más profunda y unidas por « - »:
+`Normativa/Becas/bases.pdf` va a «Normativa - Becas». Si no existe una categoría con ese nombre
+o con ese alias (sin distinguir mayúsculas ni acentos), se crea. Los ficheros sueltos en la raíz
+van a la categoría elegida para la subida. Si todo el ZIP está dentro de una única carpeta (lo
+habitual al comprimir una carpeta), esa carpeta no cuenta y el resultado lo avisa. Un duplicado
+se queda en su categoría, y no quedan categorías vacías creadas para ficheros que no se han
+subido.
+
 ### Documentos web
 
 En *Administración → Documentos* se pueden añadir documentos por su **dirección web** (varias,
@@ -528,7 +537,7 @@ Documentación interactiva en http://localhost:8000/docs. Endpoints principales:
 | GET/PUT | `/api/v1/admin/prompt` | Prompt de sistema vigente / guardar nueva versión (admin) |
 | GET | `/api/v1/admin/prompt/versions` | Historial de versiones (admin) |
 | POST | `/api/v1/admin/prompt/versions/{id}/restore` | Restaurar una versión (admin) |
-| GET/POST | `/api/v1/admin/documents` | Listar / subir documentos (multipart, varios ficheros o ZIP; `category_id` y `use_filename` opcionales) (admin) |
+| GET/POST | `/api/v1/admin/documents` | Listar / subir documentos (multipart, varios ficheros o ZIP; `category_id`, `use_filename` y `folder_categories` opcionales) (admin) |
 | GET | `/api/v1/admin/documents/stats` | Nº de documentos, fragmentos, desactualizados y modelo de embeddings (admin) |
 | POST | `/api/v1/admin/documents/reindex` | Reindexar todos los del chatbot (con `?all_chatbots=true`, los de todos) (admin) |
 | POST | `/api/v1/admin/documents/reindex-outdated` | Reindexar los desactualizados (admin) |

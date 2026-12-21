@@ -145,6 +145,11 @@ class UploadResultOut(BaseModel):
     document: DocumentOut | None = None
     duplicate: bool = False
     error: str | None = None
+    # Con las categorías por carpetas (#178): la de su carpeta, si se ha creado al subirlo
+    # (en el primer fichero que la usa) y la carpeta raíz común del ZIP que se ha omitido.
+    category: str | None = None
+    category_created: bool = False
+    archive_root: str | None = None
 
 
 class StatsOut(BaseModel):
@@ -204,12 +209,15 @@ async def upload_documents(
     service: DocumentsDep,
     use_filename: Annotated[bool, Form()] = False,
     category_id: Annotated[int | None, Form()] = None,
+    folder_categories: Annotated[bool, Form()] = False,
 ) -> list[UploadResultOut]:
     """Sube uno o varios ficheros. Cada uno se valida y procesa por separado.
 
     Un ZIP da de alta cada fichero admitido que contenga (un resultado por fichero, con
     `archive`). Todos van a la categoría `category_id` (si se indica) y, con
     `use_filename`, toman como título el nombre del fichero en lugar del de sus metadatos.
+    Con `folder_categories` (#178), los ficheros de las carpetas de un ZIP van a la categoría
+    de sus carpetas («Normativa/Becas» → «Normativa - Becas»), que se crea si no existe.
     """
     await _check_category(service, category_id, chatbot.id)
     results: list[UploadResultOut] = []
@@ -224,6 +232,7 @@ async def upload_documents(
                     chatbot_id=chatbot.id,
                     use_filename=use_filename,
                     category_id=category_id,
+                    folder_categories=folder_categories,
                 )
                 results.extend(
                     UploadResultOut(
@@ -236,8 +245,11 @@ async def upload_documents(
                         ),
                         duplicate=bool(entry.result and entry.result.duplicate),
                         error=entry.error,
+                        category=entry.category,
+                        category_created=entry.category_created,
+                        archive_root=entries.skipped_root,
                     )
-                    for entry in entries
+                    for entry in entries.entries
                 )
                 continue
             result = await service.upload(

@@ -47,6 +47,10 @@ interface UploadEntry {
   /** `archive`: ZIP ya procesado (sus ficheros van en entradas propias). */
   state: 'uploading' | 'uploaded' | 'duplicate' | 'error' | 'archive'
   message?: string
+  /** Categoría de su carpeta en un ZIP (#178). */
+  detail?: string
+  /** Avisos del ZIP (categorías nuevas, carpeta raíz omitida). */
+  notes?: string[]
 }
 
 const resultState = (result: UploadResult): UploadEntry['state'] =>
@@ -91,6 +95,7 @@ export function DocumentsPage() {
   const [dragging, setDragging] = useState(false)
   const [uploadCategory, setUploadCategory] = useState(NONE)
   const [useFilename, setUseFilename] = useState(false)
+  const [folderCategories, setFolderCategories] = useState(true)
   const [filter, setFilter] = useState(ALL)
   const [editing, setEditing] = useState<string | null>(null)
   const [urlText, setUrlText] = useState('')
@@ -172,7 +177,12 @@ export function DocumentsPage() {
   }
 
   async function uploadFiles(files: File[]) {
-    const options = { useFilename, categoryId: toCategoryId(uploadCategory), chatbot }
+    const options = {
+      useFilename,
+      categoryId: toCategoryId(uploadCategory),
+      folderCategories,
+      chatbot,
+    }
     const entries = files.map((file) => ({ key: nextKey.current++, file }))
     setUploads((list) => [
       ...entries.map(({ key, file }) => ({
@@ -200,7 +210,16 @@ export function DocumentsPage() {
             name: `${file.name} › ${result.filename}`,
             state: resultState(result),
             message: result.error ?? undefined,
+            detail:
+              result.category && !result.error
+                ? t.documents.inCategory(result.category, result.category_created === true)
+                : undefined,
           }))
+          const created = results.filter((r) => r.category_created).map((r) => r.category!)
+          const notes = [
+            ...(first?.archive_root ? [t.documents.skippedRoot(first.archive_root)] : []),
+            ...(created.length ? [t.documents.newCategories(created)] : []),
+          ]
           setUploads((list) =>
             list.flatMap((u) =>
               u.key === key
@@ -209,6 +228,7 @@ export function DocumentsPage() {
                       ...u,
                       state: 'archive' as const,
                       message: t.documents.archiveSummary(uploaded, results.length - uploaded),
+                      notes,
                     },
                     ...children,
                   ]
@@ -367,8 +387,20 @@ export function DocumentsPage() {
             />
             {t.documents.useFilename}
           </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={folderCategories}
+              aria-describedby={`${optionsId}-carpetas`}
+              onChange={(e) => setFolderCategories(e.target.checked)}
+            />
+            {t.documents.folderCategories}
+          </label>
           <p id={`${optionsId}-hint`} className="w-full text-xs text-texto-secundario">
             {t.documents.titleHint}
+          </p>
+          <p id={`${optionsId}-carpetas`} className="w-full text-xs text-texto-secundario">
+            {t.documents.folderCategoriesHint}
           </p>
         </fieldset>
         <div
@@ -445,7 +477,7 @@ export function DocumentsPage() {
           </h2>
           <ul className="flex flex-col gap-1 text-sm">
             {uploads.map((u) => (
-              <li key={u.key} data-state={u.state} className="flex gap-2">
+              <li key={u.key} data-state={u.state} className="flex flex-wrap gap-x-2">
                 <span className="font-medium">{u.name}</span>
                 <span className={u.state === 'error' ? 'text-error' : 'text-texto-secundario'}>
                   {u.state === 'uploading'
@@ -455,7 +487,13 @@ export function DocumentsPage() {
                       : u.state === 'duplicate'
                         ? t.documents.duplicate
                         : u.message}
+                  {u.detail && ` ${u.detail}`}
                 </span>
+                {u.notes?.map((note) => (
+                  <span key={note} className="w-full text-xs text-aviso">
+                    {note}
+                  </span>
+                ))}
               </li>
             ))}
           </ul>

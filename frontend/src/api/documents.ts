@@ -55,6 +55,8 @@ export interface UploadOptions {
   /** Título: el nombre del fichero en lugar del de sus metadatos. */
   useFilename?: boolean
   categoryId?: number | null
+  /** En los ZIP, la categoría de cada fichero sale de sus carpetas (#178). */
+  folderCategories?: boolean
   /** Chatbot al que se añaden (sin indicarlo, el predeterminado). */
   chatbot?: string
 }
@@ -67,6 +69,11 @@ export interface UploadResult {
   document: DocumentItem | null
   duplicate: boolean
   error: string | null
+  /** Con las categorías por carpetas (#178): la de su carpeta y si se creó al subirlo. */
+  category?: string | null
+  category_created?: boolean
+  /** Carpeta raíz común del ZIP, omitida al sacar las categorías. */
+  archive_root?: string | null
 }
 
 export interface IndexStats {
@@ -109,11 +116,12 @@ export const getIndexStats = (chatbot?: string) =>
 /** Sube un fichero: un resultado, o uno por fichero si es un ZIP. */
 export async function uploadDocument(
   file: File,
-  { useFilename = false, categoryId = null, chatbot }: UploadOptions = {},
+  { useFilename = false, categoryId = null, folderCategories = false, chatbot }: UploadOptions = {},
 ): Promise<UploadResult[]> {
   const body = new FormData()
   body.append('files', file, file.name)
   if (useFilename) body.append('use_filename', 'true')
+  if (folderCategories) body.append('folder_categories', 'true')
   if (categoryId !== null) body.append('category_id', String(categoryId))
   return apiRequest<UploadResult[]>(forChatbot('/admin/documents', chatbot), {
     method: 'POST',
