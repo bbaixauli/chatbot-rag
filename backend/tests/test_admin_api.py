@@ -9,9 +9,9 @@ from itsdangerous import TimestampSigner
 from pydantic import SecretStr
 
 from app.api import admin
-from app.core.auth import verify_admin_credentials
 from app.core.config import Settings
 from app.main import create_app
+from app.services.admin_account import verify_local_admin
 from tests.conftest import ScriptedLLM, set_config
 
 CREDENTIALS = {"username": "admin", "password": "secreto"}
@@ -43,6 +43,7 @@ async def test_session_flow(client: AsyncClient) -> None:
         "enabled": True,
         "is_admin": False,
         "is_auditor": False,
+        "is_local": False,
     }
 
     login = await client.post("/api/v1/admin/session", json=CREDENTIALS)
@@ -53,6 +54,8 @@ async def test_session_flow(client: AsyncClient) -> None:
         "enabled": True,
         "is_admin": True,
         "is_auditor": True,
+        # La cuenta local puede cambiar su contraseña (#164).
+        "is_local": True,
     }
     cookie = login.headers["set-cookie"].lower()
     assert "httponly" in cookie
@@ -83,7 +86,8 @@ async def test_login_disabled_without_password(app: FastAPI, client: AsyncClient
 
     assert (await client.get("/api/v1/admin/session")).json()["enabled"] is False
     assert (await client.post("/api/v1/admin/session", json=CREDENTIALS)).status_code == 503
-    assert verify_admin_credentials(app.state.settings, "admin", "secreto") is False
+    async with app.state.sessionmaker() as session:
+        assert await verify_local_admin(session, app.state.settings, "admin", "secreto") is False
 
 
 @pytest.mark.parametrize(

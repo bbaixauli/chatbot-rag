@@ -25,9 +25,10 @@ from app.api import audit as audit_api
 from app.api import config as config_api
 from app.api import dashboard as dashboard_api
 from app.api import status as status_api
-from app.core.config import APP_TITLE, Settings, get_settings
+from app.core.auth import SessionExpiryMiddleware
+from app.core.config import APP_TITLE, MAX_SESSION_SECONDS, Settings, get_settings
 from app.core.ldap_auth import ConfigurableLdap
-from app.core.logging import RequestContextMiddleware, configure_logging
+from app.core.logging import RequestContextMiddleware, apply_log_level, configure_logging
 from app.core.rate_limit import RateLimiter
 from app.core.widget_cors import WidgetCorsMiddleware
 from app.db.session import DATABASE_NOT_READY, build_engine, build_sessionmaker
@@ -55,6 +56,16 @@ logger = logging.getLogger(__name__)
 API_PREFIX = "/api/v1"
 
 
+def session_max_age(app: FastAPI, settings: Settings) -> int:
+    """Duración de la sesión sin actividad (#164): la de la configuración vigente o, antes de
+    leerla, la de CHATBOT_SESSION_MAX_AGE_SECONDS."""
+    config = getattr(app.state, "config", None)
+    if config is None:
+        return settings.session_max_age_seconds
+    seconds: int = config.current.users.session_max_age_seconds
+    return seconds
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construye la aplicación FastAPI con la configuración indicada."""
     settings = settings or get_settings()
@@ -76,6 +87,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except DATABASE_NOT_READY:
             logger.warning("No se pudo leer la configuración de la BD: se usa la de CHATBOT_*")
         app.state.config = config
+        # Nivel de log de la configuración «General» (#164): sustituye al de CHATBOT_LOG_LEVEL.
+        apply_log_level(config.current.general.log_level)
         # Sigue la configuración de usuarios; no abre conexiones hasta un inicio de sesión.
         app.state.ldap = ConfigurableLdap(config, ca_file=settings.ldap_ca_cert_file)
         app.state.llm = ConfigurableLLM(config)
@@ -143,11 +156,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.rate_limiter = RateLimiter()
     # Tokens del widget y enlaces firmados de sus fuentes (#31).
     app.state.widget_signer = WidgetSigner(settings.session_secret.get_secret_value())
+    # Cierre de la sesión por inactividad con la duración de la configuración (#164): va
+    # dentro del de sesiones, que solo pone el tope de la cookie.
+    app.add_middleware(
+        SessionExpiryMiddleware,
+        max_age=lambda: session_max_age(app, settings),
+    )
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.session_secret.get_secret_value(),
         session_cookie="chatbot_session",
-        max_age=settings.session_max_age_seconds,
+        max_age=MAX_SESSION_SECONDS,
         same_site="strict",
         https_only=settings.session_cookie_secure,
     )

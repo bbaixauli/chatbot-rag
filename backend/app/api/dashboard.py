@@ -7,9 +7,9 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from app.api.admin_chatbots import AdminChatbotFilterDep
-from app.api.deps import DbSession, SettingsDep
+from app.api.deps import DbSession, GeneralDep
 from app.core.auth import AdminDep
-from app.core.config import Settings
+from app.core.runtime_config import GeneralConfig
 from app.db.models import QuestionLog
 from app.services import dashboard
 from app.services.dashboard import DashboardError, DashboardSettingsRepository, DateRange
@@ -81,9 +81,9 @@ class PhrasesOut(BaseModel):
     defaults: list[str]
 
 
-def _range(settings: Settings, start: date | None, end: date | None) -> DateRange:
+def _range(general: GeneralConfig, start: date | None, end: date | None) -> DateRange:
     try:
-        return DateRange.parse(start, end, settings.zone)
+        return DateRange.parse(start, end, general.zone)
     except DashboardError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
@@ -94,10 +94,10 @@ def _result(row: QuestionLog) -> Literal["answered", "no_info", "error", "cancel
     return "cancelled" if row.status == "cancelled" else "error"
 
 
-def _question_out(row: QuestionLog, settings: Settings) -> QuestionOut:
+def _question_out(row: QuestionLog, general: GeneralConfig) -> QuestionOut:
     return QuestionOut(
         id=row.id,
-        asked_at=dashboard.local_time(row.asked_at, settings.zone),
+        asked_at=dashboard.local_time(row.asked_at, general.zone),
         question=row.question,
         answer=row.answer,
         result=_result(row),
@@ -112,16 +112,16 @@ def _question_out(row: QuestionLog, settings: Settings) -> QuestionOut:
 async def get_summary(
     chatbot_id: AdminChatbotFilterDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     start: FromDate = None,
     end: ToDate = None,
 ) -> SummaryOut:
-    rng = _range(settings, start, end)
+    rng = _range(general, start, end)
     stats = await dashboard.summary(db, rng, chatbot_id)
     return SummaryOut(
         start=rng.start,
         end=rng.end,
-        timezone=settings.timezone,
+        timezone=general.timezone,
         sessions=stats.sessions,
         users=stats.users,
         questions=stats.questions,
@@ -152,7 +152,7 @@ async def get_summary(
 async def get_questions(
     chatbot_id: AdminChatbotFilterDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     start: FromDate = None,
     end: ToDate = None,
     page: Annotated[int, Query(ge=1)] = 1,
@@ -164,10 +164,10 @@ async def get_questions(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"Tamaño de página no admitido (usa {', '.join(map(str, PAGE_SIZES))})",
         )
-    rng = _range(settings, start, end)
+    rng = _range(general, start, end)
     total, rows = await dashboard.list_questions(db, rng, page, size, chatbot_id)
     return QuestionPage(
-        total=total, page=page, size=size, items=[_question_out(r, settings) for r in rows]
+        total=total, page=page, size=size, items=[_question_out(r, general) for r in rows]
     )
 
 
@@ -188,27 +188,27 @@ def _download(content: bytes, media_type: str, rng: DateRange, extension: str) -
 async def export_csv(
     chatbot_id: AdminChatbotFilterDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     start: FromDate = None,
     end: ToDate = None,
 ) -> Response:
-    rng = _range(settings, start, end)
+    rng = _range(general, start, end)
     rows = await dashboard.all_questions(db, rng, chatbot_id)
-    return _download(dashboard.to_csv(rows, settings.zone), "text/csv; charset=utf-8", rng, "csv")
+    return _download(dashboard.to_csv(rows, general.zone), "text/csv; charset=utf-8", rng, "csv")
 
 
 @router.get("/questions.xlsx", response_class=Response)
 async def export_xlsx(
     chatbot_id: AdminChatbotFilterDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     start: FromDate = None,
     end: ToDate = None,
 ) -> Response:
-    rng = _range(settings, start, end)
+    rng = _range(general, start, end)
     rows = await dashboard.all_questions(db, rng, chatbot_id)
     return _download(
-        dashboard.to_xlsx(rows, settings.zone),
+        dashboard.to_xlsx(rows, general.zone),
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         rng,
         "xlsx",

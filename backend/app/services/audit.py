@@ -511,7 +511,8 @@ async def last_scheduled_start(session: AsyncSession) -> datetime | None:
 
 
 async def run_if_due(deps: AuditDeps) -> AuditRun | None:
-    zone = deps.settings.zone
+    # La zona horaria vigente (#164): se cambia en Configuración → General.
+    zone = deps.config.current.general.zone
     async with deps.sessionmaker() as session:
         last = await last_scheduled_start(session)
     now = utcnow().astimezone(zone)

@@ -24,6 +24,7 @@ const group = (values: ConfigGroup['values'], patch: Partial<ConfigGroup> = {}):
 function appConfig(): AppConfig {
   return {
     groups: {
+      general: group({ timezone: 'Europe/Madrid', log_level: 'INFO' }),
       llm: group({
         provider: 'openai',
         base_url: 'http://ia:4000/v1',
@@ -114,6 +115,7 @@ function appConfig(): AppConfig {
       limits: group({ chat_per_minute: 20, login_per_minute: 5 }),
       users: group({
         auth_mode: 'none',
+        session_max_age_seconds: 28800,
         ldap_url: 'ldap://localhost:389',
         ldap_start_tls: false,
         ldap_ca_cert: null,
@@ -788,6 +790,83 @@ describe('ConfigPage', () => {
     await userEvent.type(web.getByRole('textbox', { name: 'Dirección que se prueba' }), '{Enter}')
     expect(tested).toHaveLength(2)
     expect(sent).toHaveLength(0)
+  })
+
+  it('zona horaria y nivel de log en «General» (#164)', async () => {
+    const { sent } = configApi()
+    renderApp('/admin/config/general')
+    const general = within(await screen.findByRole('region', { name: 'General' }))
+
+    expect(general.getByLabelText('Zona horaria')).toHaveValue('Europe/Madrid')
+    const level = general.getByRole('combobox', { name: 'Nivel de log' })
+    expect(within(level).getByRole('option', { name: 'DEBUG (todo)' })).toBeInTheDocument()
+    await userEvent.clear(general.getByLabelText('Zona horaria'))
+    await userEvent.type(general.getByLabelText('Zona horaria'), 'Atlantic/Canary')
+    await userEvent.selectOptions(level, 'DEBUG')
+    await userEvent.click(general.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toEqual({
+      group: 'general',
+      body: { timezone: 'Atlantic/Canary', log_level: 'DEBUG' },
+    })
+  })
+
+  it('la cuenta local cambia su contraseña (#164)', async () => {
+    let body: unknown
+    configApi({
+      'GET /admin/session': () =>
+        jsonResponse({ authenticated: true, username: 'admin', enabled: true, is_local: true }),
+      'PUT /admin/password': (init) => {
+        body = JSON.parse(init!.body as string)
+        return jsonResponse(null, 204)
+      },
+    })
+    renderApp('/admin/config/acceso')
+    const form = within(
+      await screen.findByRole('region', { name: 'Contraseña de la cuenta local' }),
+    )
+    expect(form.getByLabelText('Contraseña nueva')).toHaveAccessibleDescription(
+      'Al menos 12 caracteres.',
+    )
+
+    await userEvent.type(form.getByLabelText('Contraseña actual'), 'secreto')
+    await userEvent.type(form.getByLabelText('Contraseña nueva'), 'nueva-contraseña-1')
+    await userEvent.type(form.getByLabelText('Repite la contraseña nueva'), 'otra-cosa')
+    await userEvent.click(form.getByRole('button', { name: 'Cambiar la contraseña' }))
+    expect(form.getByRole('alert')).toHaveTextContent('Las contraseñas nuevas no coinciden.')
+    expect(body).toBeUndefined()
+
+    await userEvent.clear(form.getByLabelText('Repite la contraseña nueva'))
+    await userEvent.type(form.getByLabelText('Repite la contraseña nueva'), 'nueva-contraseña-1')
+    await userEvent.click(form.getByRole('button', { name: 'Cambiar la contraseña' }))
+    expect(await form.findByText(/Contraseña cambiada/)).toBeVisible()
+    expect(body).toEqual({ current_password: 'secreto', new_password: 'nueva-contraseña-1' })
+    expect(form.getByLabelText('Contraseña actual')).toHaveValue('')
+  })
+
+  it('el cambio de contraseña muestra el error y no aparece sin cuenta local', async () => {
+    configApi({
+      'GET /admin/session': () =>
+        jsonResponse({ authenticated: true, username: 'admin', enabled: true, is_local: true }),
+      'PUT /admin/password': () =>
+        jsonResponse({ detail: 'La contraseña actual no es correcta' }, 403),
+    })
+    const view = renderApp('/admin/config/acceso')
+    const form = within(
+      await screen.findByRole('region', { name: 'Contraseña de la cuenta local' }),
+    )
+    await userEvent.type(form.getByLabelText('Contraseña actual'), 'mal')
+    await userEvent.type(form.getByLabelText('Contraseña nueva'), 'nueva-contraseña-1')
+    await userEvent.type(form.getByLabelText('Repite la contraseña nueva'), 'nueva-contraseña-1')
+    await userEvent.click(form.getByRole('button', { name: 'Cambiar la contraseña' }))
+    expect(await form.findByRole('alert')).toHaveTextContent('La contraseña actual no es correcta')
+    view.unmount()
+
+    configApi()
+    renderApp('/admin/config/acceso')
+    expect(await screen.findByRole('region', { name: 'Usuarios' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Contraseña de la cuenta local' })).toBeNull()
   })
 
   it('avisa si un secreto guardado no se puede descifrar', async () => {

@@ -4,6 +4,7 @@ import {
   useId,
   useRef,
   useState,
+  type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -22,11 +23,12 @@ import {
   type ConfigSaveResult,
   type SecretState,
 } from '../../api/config'
+import { changeLocalPassword } from '../../api/admin'
 import { reindexAll } from '../../api/documents'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
 import { AUTH_SESSION_KEY } from '../../auth/session'
-import { ADMIN_SESSION_KEY } from './session'
+import { ADMIN_SESSION_KEY, useAdminSession } from './session'
 
 type FieldKind =
   'text' | 'url' | 'number' | 'boolean' | 'provider' | 'select' | 'secret' | 'textarea'
@@ -71,6 +73,13 @@ const manualProxy = (state: FormState) => state.values.proxy_mode === 'manual'
 
 // Rangos: los mismos que valida el servidor (backend/app/core/runtime_config.py).
 const GROUPS: GroupSpec[] = [
+  {
+    name: 'general',
+    fields: [
+      { name: 'timezone', kind: 'text' },
+      { name: 'log_level', kind: 'select', options: ['DEBUG', 'INFO', 'WARNING', 'ERROR'] },
+    ],
+  },
   {
     name: 'llm',
     testable: true,
@@ -207,6 +216,7 @@ const GROUPS: GroupSpec[] = [
     testUser: true,
     fields: [
       { name: 'auth_mode', kind: 'select', options: ['none', 'ldap'] },
+      { name: 'session_max_age_seconds', kind: 'number', min: 60, max: 2592000, integer: true },
       { name: 'ldap_url', kind: 'url', visible: ldapMode },
       { name: 'ldap_start_tls', kind: 'boolean', visible: ldapMode },
       { name: 'ldap_ca_cert', kind: 'textarea', optional: true, visible: ldapMode },
@@ -388,6 +398,7 @@ const SECTIONS = [
   { slug: 'busqueda', groups: ['rag', 'chat'] },
   { slug: 'acceso', groups: ['users', 'limits', 'tls'] },
   { slug: 'auditoria', groups: ['audit'] },
+  { slug: 'general', groups: ['general'] },
 ] as const satisfies readonly { slug: string; groups: readonly ConfigGroupName[] }[]
 
 type SectionSlug = (typeof SECTIONS)[number]['slug']
@@ -399,6 +410,7 @@ export function ConfigPage() {
   usePageTitle(section ? `${t.config.sections[section.slug]} · ${t.config.title}` : t.config.title)
   const queryClient = useQueryClient()
   const config = useQuery({ queryKey: APP_CONFIG_KEY, queryFn: getAppConfig })
+  const session = useAdminSession()
   // Grupos del apartado con cambios sin guardar: se avisa antes de dejarlos (se perderían).
   const dirtyGroups = useRef(new Set<ConfigGroupName>())
 
@@ -491,7 +503,90 @@ export function ConfigPage() {
           />
         ))
       )}
+      {section.slug === 'acceso' && session.data?.is_local && <LocalPasswordForm />}
     </div>
+  )
+}
+
+/** Contraseña de la cuenta local de administración (#164): solo la ve esa cuenta. */
+function LocalPasswordForm() {
+  const texts = t.config.localPassword
+  const id = useId()
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [mismatch, setMismatch] = useState(false)
+  const change = useMutation({
+    mutationFn: () => changeLocalPassword(current, next),
+    onSuccess: () => {
+      setCurrent('')
+      setNext('')
+      setRepeat('')
+    },
+  })
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (change.isPending) return
+    if (next !== repeat) {
+      setMismatch(true)
+      return
+    }
+    setMismatch(false)
+    change.mutate()
+  }
+
+  const field = (label: string, value: string, set: (v: string) => void, autoComplete: string) => (
+    <label className="flex flex-col gap-1 text-sm font-medium">
+      {label}
+      <input
+        type="password"
+        required
+        value={value}
+        autoComplete={autoComplete}
+        aria-describedby={autoComplete === 'new-password' ? `${id}-hint` : undefined}
+        onChange={(e) => {
+          set(e.target.value)
+          change.reset()
+        }}
+        className="campo"
+      />
+    </label>
+  )
+
+  return (
+    <section
+      aria-labelledby={`${id}-title`}
+      className="flex flex-col gap-4 rounded-lg border border-borde bg-fondo p-4 md:p-6"
+    >
+      <div>
+        <h2 id={`${id}-title`} className="text-lg font-bold">
+          {texts.title}
+        </h2>
+        <p className="text-sm text-texto-secundario">{texts.description}</p>
+      </div>
+      <form onSubmit={onSubmit} className="flex flex-col gap-3">
+        {field(texts.current, current, setCurrent, 'current-password')}
+        <div className="grid gap-3 md:grid-cols-2">
+          {field(texts.new, next, setNext, 'new-password')}
+          {field(texts.repeat, repeat, setRepeat, 'new-password')}
+        </div>
+        <p id={`${id}-hint`} className="text-xs text-texto-secundario">
+          {texts.hint}
+        </p>
+        <div aria-live="polite">
+          {change.isSuccess && <p className="text-sm text-exito">{texts.saved}</p>}
+        </div>
+        {(mismatch || change.isError) && (
+          <p role="alert" className="text-sm text-error">
+            {mismatch ? texts.mismatch : errorText(change.error, texts.error)}
+          </p>
+        )}
+        <button type="submit" disabled={change.isPending} className="btn btn-primario self-end">
+          {change.isPending ? texts.saving : texts.save}
+        </button>
+      </form>
+    </section>
   )
 }
 

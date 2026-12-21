@@ -67,6 +67,17 @@ _HANDLER_NAME = "chatbot"
 TEXT_FORMAT = "%(asctime)s %(levelname)-7s [%(request_id)s] %(name)s: %(message)s"
 
 
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+
+def apply_log_level(level: str) -> None:
+    """Cambia el nivel del logger raíz sin reiniciar (#164, configuración «General»)."""
+    root = logging.getLogger()
+    if logging.getLevelName(root.level) != level.upper():
+        root.setLevel(level.upper())
+        logging.getLogger(__name__).info("Nivel de log: %s", level.upper())
+
+
 def configure_logging(level: str, fmt: Literal["text", "json"]) -> None:
     """Configura el logger raíz (y los de uvicorn) con el formato indicado."""
     handler = logging.StreamHandler()

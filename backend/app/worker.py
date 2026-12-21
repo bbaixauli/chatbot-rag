@@ -15,7 +15,7 @@ from arq.connections import RedisSettings
 from arq.worker import func
 
 from app.core.config import Settings, get_settings
-from app.core.logging import configure_logging
+from app.core.logging import apply_log_level, configure_logging
 from app.db.session import build_engine, build_sessionmaker
 from app.services.backends import build_file_store, build_vector_store, close_vector_store
 from app.services.documents import DocumentService
@@ -62,6 +62,7 @@ async def index_document(ctx: dict[str, Any], document_id: str) -> None:
     # administración desde el último trabajo.
     config: ConfigStore = ctx["config"]
     await config.reload()
+    apply_log_level(config.current.general.log_level)
     documents: DocumentService = ctx["documents"]
     await documents.process(document_id)
 
@@ -70,6 +71,7 @@ async def refresh_document(ctx: dict[str, Any], document_id: str) -> None:
     """Comprueba si ha cambiado un documento web (#79); si cambia, encola su indexación."""
     config: ConfigStore = ctx["config"]
     await config.reload()
+    apply_log_level(config.current.general.log_level)
     documents: DocumentService = ctx["documents"]
     await documents.refresh(document_id)
 

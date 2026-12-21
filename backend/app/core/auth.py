@@ -16,15 +16,16 @@ Dos modos (`CHATBOT_AUTH_MODE`):
 La identidad se guarda en la cookie de sesión firmada.
 """
 
-import secrets
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, status
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.deps import DbSession, RuntimeConfigDep
-from app.core.config import Settings
 from app.core.runtime_config import RuntimeConfig, UsersConfig
 from app.db.models import AccessKind
 from app.services.access import anonymous_sessions_enabled, private_sessions_enabled
@@ -73,6 +74,33 @@ class AdminUser:
     username: str
     is_admin: bool = True
     is_auditor: bool = False
+
+
+# Última actividad de la sesión (segundos desde la época), para cerrarla por inactividad.
+SESSION_ACTIVITY_KEY = "activa"
+
+
+class SessionExpiryMiddleware:
+    """Cierra la sesión tras `max_age()` segundos sin actividad (#164).
+
+    La duración se cambia en la administración sin reiniciar: la cookie de sesión dura el
+    tope (`MAX_SESSION_SECONDS`) y aquí se vacía la sesión si la última petición fue hace más
+    de lo configurado. Va dentro de `SessionMiddleware` (la sesión ya está leída)."""
+
+    def __init__(self, app: ASGIApp, max_age: Callable[[], int]) -> None:
+        self.app = app
+        self.max_age = max_age
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        session = scope.get("session") if scope["type"] in ("http", "websocket") else None
+        if session:
+            now = time.time()
+            last = session.get(SESSION_ACTIVITY_KEY)
+            if isinstance(last, int | float) and now - last > self.max_age():
+                session.clear()
+            else:
+                session[SESSION_ACTIVITY_KEY] = int(now)
+        await self.app(scope, receive, send)
 
 
 def session_user(request: Request) -> CurrentUser | None:
@@ -179,16 +207,6 @@ async def get_current_user(
         message = "Se requiere iniciar sesión" if auth_mode == "ldap" else "Sesión caducada"
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, message)
     return user
-
-
-def verify_admin_credentials(settings: Settings, username: str, password: str) -> bool:
-    """Comprueba las credenciales de la cuenta local de administración en tiempo constante."""
-    if settings.admin_password is None:
-        return False
-    expected_password = settings.admin_password.get_secret_value().encode()
-    user_ok = secrets.compare_digest(username.encode(), settings.admin_username.encode())
-    password_ok = secrets.compare_digest(password.encode(), expected_password)
-    return user_ok and password_ok
 
 
 def get_staff(request: Request, users: UsersConfig) -> AdminUser | None:

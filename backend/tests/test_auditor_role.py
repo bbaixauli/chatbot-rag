@@ -48,6 +48,7 @@ async def test_auditor_only_sees_the_audit(client: AsyncClient) -> None:
         "enabled": True,
         "is_admin": False,
         "is_auditor": True,
+        "is_local": False,
     }
     assert (await client.get(AUDIT)).status_code == 200
     assert (await client.get(ADMIN_ONLY)).status_code == 401
