@@ -866,6 +866,15 @@ export const t = {
     uploadOptions: 'Opciones de la subida',
     uploadCategory: 'Categoría de los documentos que subas',
     useFilename: 'Usar el nombre del fichero como título',
+    folderCategories: 'En los ZIP, categoría según las carpetas',
+    folderCategoriesHint:
+      'Cada fichero va a la categoría de sus carpetas (Normativa/Becas → «Normativa - Becas»), que se crea si no existe; los que están sueltos, a la categoría elegida.',
+    inCategory: (name: string, created: boolean) =>
+      created ? `en «${name}» (categoría nueva)` : `en «${name}»`,
+    newCategories: (names: string[]) =>
+      `${names.length === 1 ? 'Categoría nueva' : 'Categorías nuevas'}: ${names.join(', ')}.`,
+    skippedRoot: (root: string) =>
+      `Todo el ZIP estaba dentro de la carpeta «${root}»: no cuenta para las categorías.`,
     titleHint:
       'Si no, el título se toma de los metadatos del fichero (o del título de la página o el primer encabezado); si no tiene uno válido, se usa el nombre del fichero.',
     noCategory: 'Sin categoría',

@@ -12,7 +12,8 @@ from httpx import AsyncClient
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.services.archives import member_name
+from app.services.archives import common_root, member_folders, member_name
+from app.services.categories import folder_category_name
 from tests.conftest import set_config
 from tests.factories import MARKDOWN, pdf_bytes
 from tests.office_factories import make_docx
@@ -221,6 +222,9 @@ async def test_unreadable_or_empty_zips_are_reported(
             "document": None,
             "duplicate": False,
             "error": error,
+            "category": None,
+            "category_created": False,
+            "archive_root": None,
         }
     ]
     assert leftovers(app) == []
@@ -274,3 +278,115 @@ async def test_damaged_headers_and_unsupported_compression_are_reported(
         ("b.md", "Método de compresión no admitido: vuelve a crear el ZIP"),
         ("c.md", "subido"),
     ]
+
+
+# --- Categorías según las carpetas (#178) -------------------------------------------------
+
+CATEGORIES = "/api/v1/admin/categories"
+
+
+def md(text: str) -> bytes:
+    return f"# {text}\n\nContenido de {text}.".encode()
+
+
+async def categories(admin: AsyncClient) -> dict[str, int]:
+    return {c["name"]: c["id"] for c in (await admin.get(CATEGORIES)).json()}
+
+
+async def test_folders_become_categories(app: FastAPI, admin: AsyncClient) -> None:
+    becas = (
+        await admin.post(CATEGORIES, json={"name": "Becas", "aliases": ["Normativa - Becas"]})
+    ).json()["id"]
+    general = (await admin.post(CATEGORIES, json={"name": "General"})).json()["id"]
+    data = make_zip(
+        {
+            "suelto.md": md("suelto"),
+            "Normativa/Becas/convocatoria.md": md("convocatoria"),
+            "Normativa/Becas/bases.md": md("bases"),
+            "normativa/  Calidad /manual.md": md("manual"),
+            "RRHH/vacaciones.md": md("vacaciones"),
+            "RRHH/copia.md": md("vacaciones"),
+            "Vacía/notas.txt": b"texto plano",
+        }
+    )
+
+    results = await upload_zip(admin, data, folder_categories="true", category_id=str(general))
+    await app.state.tasks.drain()
+
+    assert [(r["filename"], r["category"], r["category_created"]) for r in results] == [
+        ("suelto.md", None, False),
+        # Por un alias de una categoría que ya existe.
+        ("Normativa/Becas/convocatoria.md", "Normativa - Becas", False),
+        ("Normativa/Becas/bases.md", "Normativa - Becas", False),
+        ("normativa/  Calidad /manual.md", "normativa - Calidad", True),
+        ("RRHH/vacaciones.md", "RRHH", True),
+        # Duplicado: se queda donde estaba.
+        ("RRHH/copia.md", None, False),
+        ("Vacía/notas.txt", None, False),
+    ]
+    assert all(r["archive_root"] is None for r in results)
+    existing = await categories(admin)
+    # Sin crear categorías vacías para ficheros no admitidos.
+    assert set(existing) == {"Becas", "General", "normativa - Calidad", "RRHH"}
+    documents = {d["filename"]: d["category_id"] for d in (await admin.get(URL)).json()}
+    assert documents == {
+        "suelto.md": general,
+        "convocatoria.md": becas,
+        "bases.md": becas,
+        "manual.md": existing["normativa - Calidad"],
+        "vacaciones.md": existing["RRHH"],
+    }
+
+
+async def test_a_single_root_folder_is_skipped(admin: AsyncClient) -> None:
+    data = make_zip(
+        {
+            "Documentos/Normativa/Becas/bases.md": md("bases"),
+            "Documentos/raiz.md": md("raiz"),
+        },
+        directories=("Documentos/",),
+    )
+
+    results = await upload_zip(admin, data, folder_categories="true")
+
+    assert [(r["filename"], r["category"]) for r in results] == [
+        ("Documentos/Normativa/Becas/bases.md", "Normativa - Becas"),
+        ("Documentos/raiz.md", None),
+    ]
+    assert all(r["archive_root"] == "Documentos" for r in results)
+
+
+async def test_categories_created_only_for_duplicates_are_removed(admin: AsyncClient) -> None:
+    await upload_zip(admin, make_zip({"a.md": md("a")}))
+
+    results = await upload_zip(
+        admin, make_zip({"Nueva/a.md": md("a"), "Otra/b.md": md("b")}), folder_categories="true"
+    )
+
+    assert summary(results) == [("Nueva/a.md", "duplicado"), ("Otra/b.md", "subido")]
+    assert set(await categories(admin)) == {"Otra"}
+    assert results[0]["category_created"] is False
+
+
+async def test_without_folder_categories_everything_goes_to_the_chosen_one(
+    admin: AsyncClient,
+) -> None:
+    results = await upload_zip(admin, make_zip({"Normativa/a.md": md("a")}))
+
+    assert results[0]["category"] is None
+    assert results[0]["archive_root"] is None
+    assert await categories(admin) == {}
+
+
+def test_folder_category_names() -> None:
+    assert folder_category_name(["Normativa", "Becas"]) == "Normativa - Becas"
+    assert folder_category_name([]) is None
+    assert folder_category_name(["  ", "Becas"]) == "Becas"
+    long = folder_category_name(["A" * 60, "B" * 60])
+    assert long is not None
+    assert len(long) <= 100
+    assert not long.endswith((" ", "-"))
+    assert common_root(["a/b.md", "a/c/d.md"]) == "a"
+    assert common_root(["a/b.md", "c.md"]) is None
+    assert common_root(["a/b.md", "e/c.md"]) is None
+    assert member_folders("Doc/Normativa/x.md", "Doc") == ["Normativa"]

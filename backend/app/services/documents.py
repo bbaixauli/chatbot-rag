@@ -6,7 +6,7 @@ import logging
 import uuid
 import zipfile
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -19,8 +19,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.runtime_config import ConfigSource, IndexingConfig, RuntimeConfig
 from app.db.models import Category, Document, DocumentKind, DocumentStatus, utcnow
-from app.services.archives import ArchiveError, MemberReader, members, open_archive
+from app.services.archives import (
+    ArchiveError,
+    MemberReader,
+    common_root,
+    member_folders,
+    members,
+    open_archive,
+)
 from app.services.backends import build_file_store
+from app.services.categories import delete_if_empty, find_or_create_category, folder_category_name
 from app.services.embeddings import EmbeddingError, Embeddings
 from app.services.files import (
     ARCHIVE_TEMP,
@@ -120,6 +128,53 @@ class ArchiveEntryResult:
     name: str
     result: UploadResult | None = None
     error: str | None = None
+    # Categoría de su carpeta (#178) y si se creó para él.
+    category: str | None = None
+    category_created: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ArchiveUpload:
+    """Resultado de un ZIP: un resultado por fichero y, con las categorías por carpetas
+    (#178), la carpeta raíz común que se ha omitido."""
+
+    entries: list[ArchiveEntryResult]
+    skipped_root: str | None = None
+
+
+class _FolderCategories:
+    """Categorías de las carpetas de un ZIP (#178): se buscan o crean una vez por nombre."""
+
+    def __init__(self, service: "DocumentService", chatbot_id: int) -> None:
+        self._service = service
+        self._chatbot_id = chatbot_id
+        self._ids: dict[str, int] = {}
+        self._created: dict[str, int] = {}
+
+    async def resolve(self, name: str) -> int:
+        if name not in self._ids:
+            async with self._service._sessionmaker() as session:
+                category, created = await find_or_create_category(session, self._chatbot_id, name)
+                await session.commit()
+            self._ids[name] = category.id
+            if created:
+                self._created[name] = category.id
+        return self._ids[name]
+
+    async def finish(self, results: list[ArchiveEntryResult]) -> list[ArchiveEntryResult]:
+        """Borra las categorías creadas que se han quedado vacías y marca, en las demás, el
+        primer fichero que la usa como el que la creó."""
+        async with self._service._sessionmaker() as session:
+            removed = set(await delete_if_empty(session, self._created.values()))
+            await session.commit()
+        pending = {name for name, id in self._created.items() if id not in removed}
+        marked: list[ArchiveEntryResult] = []
+        for entry in results:
+            if entry.category in pending:
+                pending.discard(entry.category)
+                entry = replace(entry, category_created=True)
+            marked.append(entry)
+        return marked
 
 
 def is_archive(filename: str) -> bool:
@@ -635,11 +690,17 @@ class DocumentService:
         chatbot_id: int,
         use_filename: bool = False,
         category_id: int | None = None,
-    ) -> list[ArchiveEntryResult]:
+        folder_categories: bool = False,
+    ) -> ArchiveUpload:
         """Da de alta cada fichero de un ZIP como un documento (como `upload`).
 
         El ZIP no se conserva ni tiene límite de tamaño propio: el límite de subida se
         aplica a cada fichero. Lanza `UploadError` si el ZIP no se puede leer o está vacío.
+
+        Con `folder_categories` (#178), cada fichero va a la categoría de sus carpetas
+        («Normativa/Becas» → «Normativa - Becas»), que se crea si no existe; los de la raíz,
+        a `category_id`. Si todo el ZIP cuelga de una carpeta, esa no cuenta. Las categorías
+        creadas que se quedan sin documentos (duplicados, ficheros no admitidos) se borran.
         """
         uploads = self._settings.staging_dir
         uploads.mkdir(parents=True, exist_ok=True)
@@ -651,20 +712,29 @@ class DocumentService:
             except ArchiveError as exc:
                 raise UploadError(str(exc)) from exc
             results: list[ArchiveEntryResult] = []
+            folders = _FolderCategories(self, chatbot_id) if folder_categories else None
             with archive:
-                for member in members(archive):
+                listed = list(members(archive))
+                root = common_root(m.name for m in listed) if folders else None
+                for member in listed:
                     if member.info is None:
                         results.append(ArchiveEntryResult(member.name, error=member.error))
                         continue
+                    target, category = category_id, None
+                    filename = PurePosixPath(member.name).name
+                    if folders and kind_for_filename(safe_filename(filename)) is not None:
+                        category = folder_category_name(member_folders(member.name, root))
+                        if category is not None:
+                            target = await folders.resolve(category)
                     try:
                         with archive.open(member.info) as stream:
                             result = await self.upload(
-                                PurePosixPath(member.name).name,
+                                filename,
                                 MemberReader(stream),
                                 uploaded_by,
                                 chatbot_id=chatbot_id,
                                 use_filename=use_filename,
-                                category_id=category_id,
+                                category_id=target,
                             )
                     except (UploadError, ArchiveError) as exc:
                         results.append(ArchiveEntryResult(member.name, error=str(exc)))
@@ -683,10 +753,19 @@ class DocumentService:
                             )
                         )
                     else:
-                        results.append(ArchiveEntryResult(member.name, result=result))
+                        results.append(
+                            ArchiveEntryResult(
+                                member.name,
+                                result=result,
+                                # Un duplicado se queda donde estaba.
+                                category=None if result.duplicate else category,
+                            )
+                        )
+            if folders:
+                results = await folders.finish(results)
             if not results:
                 raise UploadError("El ZIP no contiene ningún fichero")
-            return results
+            return ArchiveUpload(results, skipped_root=root)
         finally:
             temp.unlink(missing_ok=True)
 

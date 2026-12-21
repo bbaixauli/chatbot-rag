@@ -9,6 +9,7 @@ obliga a reindexar. Ni un nombre ni un alias pueden coincidir con los de otra ca
 tener en cuenta mayúsculas, acentos ni signos).
 """
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
@@ -131,3 +132,49 @@ async def rename_category(
     category.aliases = cleaned or None
     await session.flush()
     return category
+
+
+# --- Categorías a partir de las carpetas (#178) ---
+
+# Entre los nombres de las carpetas: «Normativa/Becas» → «Normativa - Becas».
+FOLDER_SEPARATOR = " - "
+
+
+def folder_category_name(folders: Sequence[str]) -> str | None:
+    """Nombre de la categoría de unas carpetas, de la más cercana a la raíz a la más
+    profunda (`None` sin carpetas)."""
+    parts = [" ".join(folder.split()) for folder in folders]
+    name = FOLDER_SEPARATOR.join(part for part in parts if part)
+    return name[:MAX_CATEGORY_LENGTH].rstrip(" -") or None
+
+
+def _key(text: str) -> str:
+    # Como en `_check_unique`: sin mayúsculas, acentos ni signos.
+    return normalize(text) or text.casefold()
+
+
+async def find_or_create_category(
+    session: AsyncSession, chatbot_id: int, name: str
+) -> tuple[Category, bool]:
+    """La categoría que se llama así (o tiene ese alias) o, si no hay, una nueva; y si se ha
+    creado. Hace `flush`, no `commit`."""
+    wanted = _key(clean_name(name))
+    categories = await session.scalars(select(Category).where(Category.chatbot_id == chatbot_id))
+    for category in categories:
+        if wanted in {_key(other) for other in [category.name, *(category.aliases or [])]}:
+            return category, False
+    return await create_category(session, chatbot_id, name), True
+
+
+async def delete_if_empty(session: AsyncSession, category_ids: Iterable[int]) -> list[int]:
+    """Borra las categorías sin documentos; devuelve las borradas."""
+    deleted: list[int] = []
+    for category_id in category_ids:
+        used = await session.scalar(
+            select(func.count(Document.id)).where(Document.category_id == category_id)
+        )
+        category = await session.get(Category, category_id)
+        if category is not None and not used:
+            await session.delete(category)
+            deleted.append(category_id)
+    return deleted

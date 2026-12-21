@@ -8,7 +8,7 @@ escribe en disco queda acotado aunque el ZIP sea malicioso («bomba ZIP»).
 
 import zipfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import IO
@@ -98,3 +98,23 @@ class MemberReader:
             return self._stream.read(size)
         except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
             raise ArchiveError("El fichero está dañado dentro del ZIP") from exc
+
+
+def common_root(names: Iterable[str]) -> str | None:
+    """Carpeta de la que cuelga todo el ZIP («Documentos/…», lo habitual al comprimir una
+    carpeta), o `None` si hay ficheros sueltos en la raíz o varias carpetas (#178)."""
+    roots = set()
+    for name in names:
+        parts = PurePosixPath(name).parts
+        if len(parts) < 2:
+            return None
+        roots.add(parts[0])
+    return roots.pop() if len(roots) == 1 else None
+
+
+def member_folders(name: str, root: str | None = None) -> list[str]:
+    """Carpetas de un fichero del ZIP, sin la carpeta raíz común `root`."""
+    folders = list(PurePosixPath(name).parent.parts)
+    if root is not None and folders[:1] == [root]:
+        folders = folders[1:]
+    return folders
