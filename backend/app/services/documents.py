@@ -176,6 +176,42 @@ async def _content(download: Download) -> tuple[DocumentKind, str, bytes, str | 
     return kind, name, body, await asyncio.to_thread(page_title, html)
 
 
+# Cómo se nombra cada tipo en la prueba de una dirección (#162).
+_KIND_LABELS = {
+    DocumentKind.WEB: "página web",
+    DocumentKind.PDF: "PDF",
+    DocumentKind.MARKDOWN: "Markdown",
+    DocumentKind.HTML: "HTML",
+    DocumentKind.DOCX: "documento de Word",
+    DocumentKind.PPTX: "presentación de PowerPoint",
+    DocumentKind.XLSX: "hoja de Excel",
+    DocumentKind.ODT: "texto de OpenDocument",
+    DocumentKind.ODP: "presentación de OpenDocument",
+    DocumentKind.ODS: "hoja de cálculo de OpenDocument",
+    DocumentKind.IMAGE: "imagen",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class UrlPreview:
+    """Lo que se daría de alta con una dirección (sin guardarlo)."""
+
+    url: str
+    kind: DocumentKind
+    filename: str
+    title: str
+    size_bytes: int
+    needs_ocr: bool
+
+    @property
+    def kind_label(self) -> str:
+        return _KIND_LABELS.get(self.kind, self.kind.value)
+
+    @property
+    def size_kb(self) -> int:
+        return max(1, round(self.size_bytes / 1024))
+
+
 def safe_filename(filename: str) -> str:
     """Nombre visible del fichero sin rutas ni caracteres de control."""
     name = Path(filename.replace("\\", "/")).name
@@ -301,6 +337,35 @@ class DocumentService:
             category_id=category_id,
             title=title or page_title,
             source=Source(url, download.etag, download.last_modified),
+        )
+
+    async def preview_url(self, url: str, config: RuntimeConfig) -> UrlPreview:
+        """Descarga una dirección con `config` (la del formulario de *Documentos web*) y dice
+        qué se daría de alta, sin guardarlo (#162). `UploadError` si no se puede."""
+        try:
+            url = check_url(url, config.web)
+            max_bytes = config.indexing.upload_max_mb * 1024 * 1024
+            download = await self.fetcher.fetch(url, config.web, max_bytes, tls=config.tls)
+            kind, name, body, title = await _content(download)
+        except WebError as exc:
+            raise UploadError(str(exc)) from exc
+        if title is None and kind is not DocumentKind.IMAGE:
+            # El título de los metadatos, como al darla de alta (`_save`).
+            staging = self._settings.staging_dir
+            staging.mkdir(parents=True, exist_ok=True)
+            temp = staging / f".subida-{uuid.uuid4()}"
+            try:
+                await asyncio.to_thread(temp.write_bytes, body)
+                title = await asyncio.to_thread(extract_title, temp, kind)
+            finally:
+                temp.unlink(missing_ok=True)
+        return UrlPreview(
+            url=download.url,
+            kind=kind,
+            filename=name,
+            title=title or name,
+            size_bytes=len(body),
+            needs_ocr=kind is DocumentKind.IMAGE and ocr_model(config) is None,
         )
 
     async def check_now(self, document_id: str) -> Document | None:

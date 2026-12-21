@@ -77,7 +77,7 @@ export const saveConfigGroup = (group: ConfigGroupName, changes: ConfigChanges) 
   })
 
 export const checkConnection = (
-  group: 'llm' | 'embeddings' | 'ocr' | 'users',
+  group: 'llm' | 'embeddings' | 'ocr' | 'users' | 'audit' | 'web',
   changes: ConfigChanges,
 ) =>
   apiRequest<ConnectionCheck>(`/admin/config/${group}/test`, {

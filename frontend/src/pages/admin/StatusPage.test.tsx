@@ -17,6 +17,9 @@ const status = (patch: Partial<InstallationStatus> = {}): InstallationStatus => 
     free_bytes: 40 * GB,
     total_bytes: 100 * GB,
     low_disk: false,
+    upload_max_mb: 50,
+    proxy_limit_bytes: 60 * 1024 ** 2,
+    upload_exceeds_proxy: false,
   },
   version: { app: '0.1.0', database_revision: 'abc123', head_revision: 'abc123', up_to_date: true },
   ...patch,
@@ -71,6 +74,7 @@ describe('StatusPage', () => {
     const storage = await section('Almacenamiento')
     expect(storage.getByText('En el servidor: /data/uploads')).toBeVisible()
     expect(storage.getByText('40 GB de 100 GB')).toBeVisible()
+    expect(storage.getByText('50 MB (límite del proxy: 60 MB)')).toBeVisible()
     expect((await section('Versión')).getByText('abc123 (al día)')).toBeVisible()
     expect(document.title).toMatch(/^Estado de la instalación/)
   })
@@ -90,6 +94,9 @@ describe('StatusPage', () => {
               free_bytes: 1 * GB,
               total_bytes: 100 * GB,
               low_disk: true,
+              upload_max_mb: 100,
+              proxy_limit_bytes: 60 * 1024 ** 2,
+              upload_exceeds_proxy: true,
             },
             version: {
               app: '0.2.0',
@@ -113,6 +120,7 @@ describe('StatusPage', () => {
     const storage = await section('Almacenamiento')
     expect(storage.getByText(/S3: http:\/\/rustfs:9000/)).toBeVisible()
     expect(storage.getByText(/Queda poco espacio/)).toBeVisible()
+    expect(storage.getByText(/Supera el límite del proxy/)).toBeVisible()
     expect((await section('Versión')).getByText(/esta versión necesita nuevo/)).toBeVisible()
   })
 

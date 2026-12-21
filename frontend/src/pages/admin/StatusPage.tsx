@@ -269,6 +269,20 @@ function Storage({ status }: { status: InstallationStatus }) {
             {storage.low_disk && <span className="block">{texts.storage.lowDisk}</span>}
           </dd>
         </div>
+        <div>
+          <dt className="font-medium">{texts.storage.uploadLimit}</dt>
+          <dd className={storage.upload_exceeds_proxy ? 'text-aviso' : 'text-texto-secundario'}>
+            {storage.proxy_limit_bytes === null
+              ? texts.storage.uploadLimitUnknown(`${storage.upload_max_mb} MB`)
+              : texts.storage.uploadLimitValue(
+                  `${storage.upload_max_mb} MB`,
+                  formatBytes(storage.proxy_limit_bytes),
+                )}
+            {storage.upload_exceeds_proxy && (
+              <span className="block">{texts.storage.uploadExceedsProxy}</span>
+            )}
+          </dd>
+        </div>
       </dl>
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">

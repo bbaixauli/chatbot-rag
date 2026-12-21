@@ -223,6 +223,10 @@ class Settings(BaseSettings):
     # Originales de los documentos (#151): en disco (`data_dir/uploads`, por defecto) o en un
     # almacenamiento compatible con S3 (RustFS, MinIO, Garage, AWS…; requiere `uv sync
     # --extra s3`). Sin `s3_endpoint_url`, el de AWS. Sin claves, las del entorno de boto3.
+    # Tamaño máximo de una petición en el proxy (nginx, `client_max_body_size`; p. ej. `60m`).
+    # Solo para avisar si el tamaño máximo de subida lo supera (#162); sin él, no se comprueba.
+    max_body_size: str | None = None
+
     file_store: Literal["local", "s3"] = "local"
     s3_endpoint_url: str | None = None
     s3_region: str = "us-east-1"

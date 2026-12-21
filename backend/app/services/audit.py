@@ -477,12 +477,14 @@ async def drain(deps: AuditDeps) -> None:
         await asyncio.gather(*list(deps.tasks), return_exceptions=True)
 
 
-async def send_test_email(deps: AuditDeps, author: str) -> None:
-    audit = deps.config.current.audit
+async def send_test_email(deps: AuditDeps, author: str, config: AuditConfig | None = None) -> None:
+    """Correo de prueba con la configuración vigente o, desde *Configuración*, con la del
+    formulario antes de guardarla (#162)."""
+    audit = config or deps.config.current.audit
     message = build_email(
         audit,
         "Auditoría: correo de prueba",
-        f"Correo de prueba enviado por {author} desde Administración → Auditoría.\n"
+        f"Correo de prueba enviado por {author} desde la administración.\n"
         "Si lo recibes, los avisos de auditoría llegarán a esta dirección.",
     )
     await asyncio.to_thread(deps.mailer, audit, message)

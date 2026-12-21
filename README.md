@@ -437,10 +437,16 @@ indican «sin información» se configuran en la misma página.
 - **Indexación**: documentos pendientes, indexándose, con error y desactualizados, de todos los
   chatbots.
 - **Almacenamiento**: dónde se guardan los originales (en el servidor o en S3) y el espacio
-  libre de la carpeta de datos, con un aviso si queda menos del 10 %. **Revisar los
+  libre de la carpeta de datos, con un aviso si queda menos del 10 %, y si el tamaño máximo de
+  un fichero supera el límite del proxy (`CHATBOT_MAX_BODY_SIZE`). **Revisar los
   originales** busca subidas que no terminaron, ficheros sin documento y documentos sin su
   original (como `python -m app.storage check`) y permite borrar los abandonados.
 - **Versión** de la aplicación y si la base de datos tiene aplicada la última migración.
+
+En *Configuración*, además de «Probar conexión» (modelo, embeddings, OCR y directorio),
+*Auditoría* tiene **Enviar correo de prueba** y *Documentos web* **Probar una dirección**
+(descarga una dirección y dice qué se daría de alta), los dos con los valores del formulario
+antes de guardarlos.
 
 ### Auditoría
 

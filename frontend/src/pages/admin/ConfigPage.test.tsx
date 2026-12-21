@@ -633,6 +633,55 @@ describe('ConfigPage', () => {
     })
   })
 
+  it('envía un correo de prueba con los valores del formulario (#162)', async () => {
+    const tested: ConfigChanges[] = []
+    const { sent } = configApi({
+      'POST /admin/config/audit/test': (init) => {
+        tested.push(JSON.parse(init!.body as string) as ConfigChanges)
+        return jsonResponse({ ok: true, detail: 'Correo de prueba enviado a a@ejemplo.org.' })
+      },
+    })
+    renderApp('/admin/config')
+    const audit = await section('Auditoría')
+
+    expect(audit.queryByRole('button', { name: 'Probar conexión' })).toBeNull()
+    await userEvent.click(audit.getByRole('button', { name: 'Enviar correo de prueba' }))
+
+    expect(await audit.findByText('Correo de prueba enviado a a@ejemplo.org.')).toHaveClass(
+      'text-exito',
+    )
+    expect(tested[0]).toMatchObject({ enabled: true })
+    expect(sent).toHaveLength(0) // probar no guarda
+  })
+
+  it('prueba una dirección con los valores del formulario (#162)', async () => {
+    const tested: Record<string, unknown>[] = []
+    configApi({
+      'POST /admin/config/web/test': (init) => {
+        tested.push(JSON.parse(init!.body as string) as Record<string, unknown>)
+        return jsonResponse({
+          ok: false,
+          detail: 'El dominio intranet.ejemplo.org no está entre los permitidos',
+        })
+      },
+    })
+    renderApp('/admin/config')
+    const web = await section('Documentos web')
+    const button = web.getByRole('button', { name: 'Probar la dirección' })
+    expect(button).toBeDisabled()
+    expect(web.queryByRole('button', { name: 'Probar conexión' })).toBeNull()
+
+    const url = web.getByRole('textbox', { name: 'Dirección que se prueba' })
+    expect(url).toHaveAccessibleDescription(/sin guardar nada/)
+    await userEvent.type(url, ' https://intranet.ejemplo.org/normas ')
+    await userEvent.click(button)
+
+    expect(
+      await web.findByText('El dominio intranet.ejemplo.org no está entre los permitidos'),
+    ).toHaveClass('text-error')
+    expect(tested[0]).toMatchObject({ test_url: 'https://intranet.ejemplo.org/normas' })
+  })
+
   it('avisa si un secreto guardado no se puede descifrar', async () => {
     const config = appConfig()
     config.groups.llm.values.api_key = { configured: true, unreadable: true }
