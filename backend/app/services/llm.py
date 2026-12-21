@@ -241,10 +241,15 @@ class ConfigurableLLM:
     Las respuestas en curso terminan con el cliente con el que empezaron.
     """
 
+    # Clientes con otra configuración (p. ej. la temperatura de un chatbot, #163) que se
+    # reutilizan; los más antiguos se descartan.
+    MAX_OTHER_CLIENTS = 8
+
     def __init__(self, source: ConfigSource) -> None:
         self._source = source
         self._config: tuple[LlmConfig, TlsConfig] | None = None
         self._client: LLMClient | None = None
+        self._others: dict[tuple[LlmConfig, TlsConfig], LLMClient] = {}
 
     def _current(self) -> LLMClient:
         current = self._source.current
@@ -253,6 +258,19 @@ class ConfigurableLLM:
             self._client = build_llm_client(*config)
             self._config = config
         return self._client
+
+    def client_for(self, llm: LlmConfig, tls: TlsConfig) -> LLMClient:
+        """Cliente con esta configuración: la vigente o, si es otra (la de una pregunta de un
+        chatbot con ajustes propios, #163), uno propio que se reutiliza."""
+        current = self._current()
+        if (llm, tls) == self._config:
+            return current
+        key = (llm, tls)
+        client = self._others.pop(key, None) or build_llm_client(llm, tls)
+        self._others[key] = client
+        while len(self._others) > self.MAX_OTHER_CLIENTS:
+            del self._others[next(iter(self._others))]
+        return client
 
     def stream_chat(
         self, messages: Sequence[ChatMessage], *, usage: TokenUsage | None = None

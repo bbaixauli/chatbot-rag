@@ -86,7 +86,7 @@ export const t = {
   chatbots: {
     title: 'Chatbots',
     description:
-      'Cada chatbot tiene su prompt, documentos, categorías, mensaje inicial, acceso, widget e historial. El modelo, la recuperación, los límites y la apariencia son comunes.',
+      'Cada chatbot tiene su prompt, documentos, categorías, mensaje inicial, acceso, widget e historial. El modelo, la indexación, los límites y la apariencia son comunes; la búsqueda y la temperatura, también, salvo los ajustes propios de cada chatbot.',
     loadError: 'No se pudieron cargar los chatbots.',
     select: 'Chatbot',
     selectAdministered: 'Chatbot que se administra',
@@ -109,6 +109,16 @@ export const t = {
     sections: (title: string) => `Secciones de ${title}`,
     edit: 'Editar',
     editing: (title: string) => `Editar ${title}`,
+    overridesBadge: 'Ajustes propios',
+    overrides: {
+      legend: 'Ajustes propios de búsqueda y del modelo (opcional)',
+      hint: 'Sustituyen a los de Configuración solo en las preguntas de este chatbot. Vacío: se usa el valor global, que aparece de ejemplo.',
+      inherit: (value: string) => `Como la configuración global (${value})`,
+      yes: 'Sí',
+      no: 'No',
+      globalValue: (value: string) => `${value} (global)`,
+      invalid: (label: string) => `Revisa «${label}»: el valor no es válido.`,
+    },
     cancel: 'Cancelar',
     save: 'Guardar',
     saving: 'Guardando…',

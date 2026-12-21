@@ -1,7 +1,7 @@
 """Administración de los chatbots (#130) y chatbot de los demás endpoints de administración."""
 
 import logging
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.chatbots import ChatbotSlug, chatbot_not_found
 from app.api.deps import DbSession
 from app.core.auth import AdminDep
+from app.core.runtime_config import ChatbotOverrides
 from app.db.models import DEFAULT_CHATBOT_ID, Chatbot
 from app.services.chatbots import (
     MAX_DESCRIPTION_LENGTH,
@@ -58,6 +59,8 @@ class AdminChatbotOut(BaseModel):
     ldap_group_dn: str | None
     documents: int
     conversations: int
+    # Ajustes propios de búsqueda y del modelo (#163); los que no están se heredan.
+    overrides: dict[str, Any]
 
 
 class ChatbotIn(BaseModel):
@@ -74,6 +77,8 @@ class ChatbotUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
     enabled: bool | None = None
     ldap_group_dn: str | None = Field(default=None, max_length=MAX_GROUP_LENGTH)
+    # Sustituye todos los ajustes propios (#163): `{}` o `null` vuelven a los globales.
+    overrides: ChatbotOverrides | None = None
 
 
 def _out(chatbot: Chatbot, usage: dict[int, ChatbotUsage]) -> AdminChatbotOut:
@@ -89,6 +94,7 @@ def _out(chatbot: Chatbot, usage: dict[int, ChatbotUsage]) -> AdminChatbotOut:
         ldap_group_dn=chatbot.ldap_group_dn,
         documents=used.documents,
         conversations=used.conversations,
+        overrides=ChatbotOverrides.from_stored(chatbot.overrides).stored() or {},
     )
 
 

@@ -511,6 +511,58 @@ class RuntimeConfig(BaseModel):
         return self.model_copy(update={name: value})
 
 
+class ChatbotOverrides(BaseModel):
+    """Ajustes propios de un chatbot (#163): sustituyen a los globales en sus preguntas; los
+    que no se indican (`None`) se heredan. Solo los de la búsqueda y la temperatura: los de la
+    indexación (troceado, embeddings, preprocesado) son globales, porque la colección de cada
+    chatbot debe seguir siendo coherente con ellos."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Recuperación (los mismos rangos que `RagConfig`).
+    top_k: int | None = Field(default=None, ge=1, le=50)
+    min_score: float | None = Field(default=None, ge=0, le=1)
+    neighbor_chunks: int | None = Field(default=None, ge=0, le=3)
+    full_document_max_chars: int | None = Field(default=None, ge=0)
+    detect_document_names: bool | None = None
+    detect_category_names: bool | None = None
+    # Modelo de lenguaje.
+    temperature: float | None = Field(default=None, ge=0, le=2)
+
+    RAG_FIELDS: ClassVar[tuple[str, ...]] = (
+        "top_k",
+        "min_score",
+        "neighbor_chunks",
+        "full_document_max_chars",
+        "detect_document_names",
+        "detect_category_names",
+    )
+
+    @classmethod
+    def from_stored(cls, stored: dict[str, Any] | None) -> "ChatbotOverrides":
+        """Los guardados en el chatbot (se ignoran los que ya no existen)."""
+        fields = cls.model_fields
+        return cls.model_validate({k: v for k, v in (stored or {}).items() if k in fields})
+
+    def stored(self) -> dict[str, Any] | None:
+        """Lo que se guarda: solo los indicados (`None` si ninguno)."""
+        return self.model_dump(exclude_none=True) or None
+
+    def apply(self, config: "RuntimeConfig") -> "RuntimeConfig":
+        """La configuración de las preguntas del chatbot: la global con estos ajustes."""
+        rag = {name: getattr(self, name) for name in self.RAG_FIELDS}
+        rag = {name: value for name, value in rag.items() if value is not None}
+        if rag:
+            config = config.replace_group(
+                "rag", RagConfig.model_validate({**config.rag.model_dump(), **rag})
+            )
+        if self.temperature is not None:
+            config = config.replace_group(
+                "llm", config.llm.model_copy(update={"temperature": self.temperature})
+            )
+        return config
+
+
 class ConfigSource(Protocol):
     """Origen de la configuración vigente (se consulta en cada uso)."""
 

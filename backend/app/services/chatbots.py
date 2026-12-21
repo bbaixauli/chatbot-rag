@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.runtime_config import ChatbotOverrides
 from app.db.models import (
     DEFAULT_CHATBOT_ID,
     Category,
@@ -210,6 +211,9 @@ async def update_chatbot(
         chatbot.enabled = changes["enabled"]
     if "ldap_group_dn" in changes:
         chatbot.ldap_group_dn = (changes["ldap_group_dn"] or "").strip() or None
+    if "overrides" in changes:
+        # Ajustes propios (#163), ya validados; sin ninguno, los globales.
+        chatbot.overrides = ChatbotOverrides.model_validate(changes["overrides"] or {}).stored()
     check_access(chatbot.ldap_group_dn, chatbot.anonymous_allowed)
     chatbot.updated_by = author
     chatbot.updated_at = utcnow()

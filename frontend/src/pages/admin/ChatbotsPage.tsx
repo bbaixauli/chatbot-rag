@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import {
@@ -9,8 +9,10 @@ import {
   updateChatbot,
   type AdminChatbot,
   type ChatbotChanges,
+  type ChatbotOverrides,
 } from '../../api/chatbots'
 import { ApiError, CHATBOTS_KEY } from '../../api/client'
+import { APP_CONFIG_KEY, getAppConfig } from '../../api/config'
 import { AUTH_SESSION_KEY } from '../../auth/session'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
@@ -134,6 +136,9 @@ function ChatbotCard(props: {
         {chatbot.is_default && <Badge tone="info">{t.chatbots.defaultBadge}</Badge>}
         {chatbot.anonymous_allowed && <Badge tone="info">{t.chatbots.anonymousBadge}</Badge>}
         {!chatbot.enabled && <Badge tone="aviso">{t.chatbots.disabledBadge}</Badge>}
+        {Object.keys(chatbot.overrides ?? {}).length > 0 && (
+          <Badge tone="info">{t.chatbots.overridesBadge}</Badge>
+        )}
       </div>
       {chatbot.description && <p className="text-sm">{chatbot.description}</p>}
       <p className="text-sm text-texto-secundario">
@@ -237,6 +242,123 @@ function Fields({ values, onChange }: { values: Values; onChange: (v: Partial<Va
   )
 }
 
+/** Ajustes que se pueden tener propios (#163), con sus rangos (los del servidor). */
+const NUMBER_OVERRIDES = [
+  { name: 'top_k', group: 'rag', min: 1, max: 50, step: 1 },
+  { name: 'min_score', group: 'rag', min: 0, max: 1, step: 0.01 },
+  { name: 'neighbor_chunks', group: 'rag', min: 0, max: 3, step: 1 },
+  { name: 'full_document_max_chars', group: 'rag', min: 0, max: undefined, step: 1 },
+  { name: 'temperature', group: 'llm', min: 0, max: 2, step: 0.1 },
+] as const
+const BOOLEAN_OVERRIDES = ['detect_document_names', 'detect_category_names'] as const
+
+type OverrideName = (typeof NUMBER_OVERRIDES)[number]['name'] | (typeof BOOLEAN_OVERRIDES)[number]
+/** Valores del formulario: texto en los números, '' / 'true' / 'false' en los demás. */
+type OverrideValues = Record<OverrideName, string>
+
+function overrideValues(overrides: ChatbotOverrides): OverrideValues {
+  const values = {} as OverrideValues
+  for (const { name } of NUMBER_OVERRIDES) values[name] = String(overrides[name] ?? '')
+  for (const name of BOOLEAN_OVERRIDES) values[name] = String(overrides[name] ?? '')
+  return values
+}
+
+/** Los ajustes propios indicados, o el primero que no es válido. */
+function toOverrides(values: OverrideValues): ChatbotOverrides | { invalid: OverrideName } {
+  const overrides: Record<string, number | boolean> = {}
+  for (const { name, min, max, step } of NUMBER_OVERRIDES) {
+    const text = values[name].trim().replace(',', '.')
+    if (!text) continue
+    const number = Number(text)
+    const integer = step === 1
+    if (
+      !Number.isFinite(number) ||
+      number < min ||
+      (max !== undefined && number > max) ||
+      (integer && !Number.isInteger(number))
+    ) {
+      return { invalid: name }
+    }
+    overrides[name] = number
+  }
+  for (const name of BOOLEAN_OVERRIDES) {
+    if (values[name]) overrides[name] = values[name] === 'true'
+  }
+  return overrides
+}
+
+const overrideLabel = (name: OverrideName) =>
+  name === 'temperature'
+    ? t.config.groups.llm.fields.temperature
+    : (t.config.groups.rag.fields as Record<string, string>)[name]
+
+/** Ajustes propios del chatbot (#163): vacíos, los de la configuración global. */
+function OverrideFields(props: { values: OverrideValues; onChange: (v: OverrideValues) => void }) {
+  const id = useId()
+  const config = useQuery({ queryKey: APP_CONFIG_KEY, queryFn: getAppConfig })
+  const globalValue = (group: 'rag' | 'llm', name: string) =>
+    config.data?.groups[group]?.values[name]
+  const set = (name: OverrideName, value: string) =>
+    props.onChange({ ...props.values, [name]: value })
+  return (
+    <fieldset className="flex flex-col gap-3 rounded border border-borde p-3">
+      <legend className="px-1 text-sm font-medium">{t.chatbots.overrides.legend}</legend>
+      <p id={`${id}-hint`} className="text-xs text-texto-secundario">
+        {t.chatbots.overrides.hint}
+      </p>
+      <div className="grid gap-3 md:grid-cols-2">
+        {NUMBER_OVERRIDES.map(({ name, group, min, max, step }) => {
+          const current = globalValue(group, name)
+          return (
+            <label key={name} className="flex flex-col gap-1 text-sm">
+              {overrideLabel(name)}
+              <input
+                type="number"
+                inputMode="decimal"
+                min={min}
+                max={max}
+                step={step}
+                value={props.values[name]}
+                placeholder={
+                  current === undefined ? '' : t.chatbots.overrides.globalValue(String(current))
+                }
+                aria-describedby={`${id}-hint`}
+                onChange={(e) => set(name, e.target.value)}
+                className="campo text-sm"
+              />
+            </label>
+          )
+        })}
+        {BOOLEAN_OVERRIDES.map((name) => {
+          const current = globalValue('rag', name)
+          return (
+            <label key={name} className="flex flex-col gap-1 text-sm">
+              {overrideLabel(name)}
+              <select
+                value={props.values[name]}
+                onChange={(e) => set(name, e.target.value)}
+                className="campo text-sm"
+              >
+                <option value="">
+                  {t.chatbots.overrides.inherit(
+                    current === true
+                      ? t.chatbots.overrides.yes
+                      : current === false
+                        ? t.chatbots.overrides.no
+                        : '—',
+                  )}
+                </option>
+                <option value="true">{t.chatbots.overrides.yes}</option>
+                <option value="false">{t.chatbots.overrides.no}</option>
+              </select>
+            </label>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
 function EditForm(props: {
   chatbot: AdminChatbot
   onCancel: () => void
@@ -249,6 +371,8 @@ function EditForm(props: {
     group: chatbot.ldap_group_dn ?? '',
   })
   const [enabled, setEnabled] = useState(chatbot.enabled)
+  const [overrides, setOverrides] = useState(() => overrideValues(chatbot.overrides ?? {}))
+  const [invalid, setInvalid] = useState<OverrideName | null>(null)
   const save = useMutation({
     mutationFn: (changes: ChatbotChanges) => updateChatbot(chatbot.slug, changes),
     onSuccess: props.onSaved,
@@ -257,11 +381,18 @@ function EditForm(props: {
   function onSubmit(event: FormEvent) {
     event.preventDefault()
     if (save.isPending) return
+    const own = toOverrides(overrides)
+    if ('invalid' in own) {
+      setInvalid(own.invalid)
+      return
+    }
+    setInvalid(null)
     save.mutate({
       title: values.title,
       description: values.description,
       ldap_group_dn: values.group.trim() || null,
       enabled,
+      overrides: own,
     })
   }
 
@@ -281,6 +412,12 @@ function EditForm(props: {
         />
         {t.chatbots.enabled}
       </label>
+      <OverrideFields values={overrides} onChange={setOverrides} />
+      {invalid && (
+        <p role="alert" className="text-sm text-error">
+          {t.chatbots.overrides.invalid(overrideLabel(invalid))}
+        </p>
+      )}
       {save.isError && (
         <p role="alert" className="text-sm text-error">
           {message(save.error)}
