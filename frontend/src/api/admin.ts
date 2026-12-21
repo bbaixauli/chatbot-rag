@@ -8,6 +8,8 @@ export interface AdminSession {
   /** Roles (ausentes en sesiones antiguas: se tratan como administrador). */
   is_admin?: boolean
   is_auditor?: boolean
+  /** Es la cuenta local de administración: puede cambiar su contraseña (#164). */
+  is_local?: boolean
 }
 
 export interface SystemPrompt {
@@ -25,6 +27,13 @@ export interface PromptVersion {
 }
 
 export const getAdminSession = () => apiGet<AdminSession>('/admin/session')
+
+/** Cambia la contraseña de la cuenta local de administración (#164). */
+export const changeLocalPassword = (currentPassword: string, newPassword: string) =>
+  apiRequest<void>('/admin/password', {
+    method: 'PUT',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  })
 
 export const login = (username: string, password: string) =>
   apiRequest<AdminSession>('/admin/session', {

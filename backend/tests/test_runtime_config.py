@@ -104,6 +104,14 @@ def test_code_never_reads_editable_values_from_settings() -> None:
     }
     pattern = re.compile(r"settings\.(\w+)")
     app_dir = Path(__file__).parents[1] / "app"
+    # Antes de leer la configuración de la BD (al arrancar) hace falta un valor (#164): el
+    # nivel de log inicial y la duración de la sesión hasta tenerla.
+    bootstrap = {
+        "main.py: settings.log_level",
+        "worker.py: settings.log_level",
+        "audit.py: settings.log_level",
+        "main.py: settings.session_max_age_seconds",
+    }
     offenders = [
         f"{path.relative_to(app_dir)}: settings.{name}"
         for path in app_dir.rglob("*.py")
@@ -111,7 +119,7 @@ def test_code_never_reads_editable_values_from_settings() -> None:
         for name in pattern.findall(path.read_text(encoding="utf-8"))
         if name in names
     ]
-    assert offenders == []
+    assert [offender for offender in offenders if offender not in bootstrap] == []
 
 
 def test_secret_cipher_round_trip_and_wrong_key() -> None:

@@ -2,6 +2,7 @@ import { apiGet, apiRequest } from './client'
 
 /** Grupos de la configuración editable (ver backend/app/core/runtime_config.py). */
 export type ConfigGroupName =
+  | 'general'
   | 'llm'
   | 'embeddings'
   | 'indexing'

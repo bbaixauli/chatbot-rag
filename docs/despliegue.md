@@ -319,7 +319,8 @@ lenguaje y los embeddings):
 | Recuperación | `CHATBOT_RAG_*` |
 | Conversación | `CHATBOT_CHAT_*`, `CHATBOT_SYSTEM_PROMPT_MAX_LENGTH` |
 | Límites de peticiones | `CHATBOT_RATE_LIMIT_*` |
-| Usuarios | `CHATBOT_AUTH_MODE`, `CHATBOT_LDAP_*` (salvo `CHATBOT_LDAP_CA_CERT_FILE`) |
+| Usuarios | `CHATBOT_AUTH_MODE`, `CHATBOT_SESSION_MAX_AGE_SECONDS` (cierre de la sesión tras ese tiempo sin actividad; como mucho 30 días), `CHATBOT_LDAP_*` (salvo `CHATBOT_LDAP_CA_CERT_FILE`) |
+| General | `CHATBOT_TIMEZONE` (zona horaria de la revisión de la auditoría y de las fechas del cuadro de mando y la auditoría), `CHATBOT_LOG_LEVEL` (los workers lo aplican en su siguiente trabajo) |
 | Documentos web | `CHATBOT_WEB_TIMEOUT_SECONDS` (30), `CHATBOT_WEB_ALLOWED_DOMAINS` (dominios separados por comas, con sus subdominios; vacío: cualquiera), `CHATBOT_WEB_REFRESH_ENABLED` (`true`), `CHATBOT_WEB_REFRESH_INTERVAL_HOURS` (24), `CHATBOT_WEB_NOT_FOUND_LIMIT` (3) |
 | Certificados | `CHATBOT_TLS_STRICT_X509` (`true`); los certificados de confianza solo se configuran en la administración (ver [Certificados de una CA propia](#certificados-de-una-ca-propia)) |
 
@@ -329,7 +330,9 @@ variables **se ignoran** (si alguna no coincide con lo guardado, el log lo avisa
 se define `CHATBOT_DEFAULT_SYSTEM_PROMPT`, pasa a ser la primera versión del prompt de sistema.
 
 Siguen en `.env`, porque hacen falta para arrancar o dependen del despliegue: entorno, datos y
-base de datos, logs, sesión (`CHATBOT_SESSION_*`), cuenta local de administración, índice y
+base de datos, formato de los logs (`CHATBOT_LOG_FORMAT`), clave y cookie de la sesión
+(`CHATBOT_SESSION_SECRET`, `CHATBOT_SESSION_COOKIE_SECURE`), el usuario y la contraseña
+inicial de la cuenta local de administración, índice y
 cola (`CHATBOT_VECTOR_STORE`, `CHATBOT_QDRANT_*`, `CHATBOT_TASK_RUNNER`, `CHATBOT_REDIS_URL`,
 `CHATBOT_INDEXING_CONCURRENCY`) y el fichero de la CA del directorio
 (`CHATBOT_LDAP_CA_CERT_FILE`).
@@ -794,13 +797,23 @@ Configuración → Usuarios* (los valores iniciales se toman de `CHATBOT_AUTH_MO
 
 Por defecto (acceso «Sin inicio de sesión») el chat es anónimo: todas las conversaciones forman
 un único historial compartido y la administración usa la cuenta local
-(`CHATBOT_ADMIN_USERNAME`/`CHATBOT_ADMIN_PASSWORD`, siempre en `.env`).
+(`CHATBOT_ADMIN_USERNAME`/`CHATBOT_ADMIN_PASSWORD`, en `.env`).
+
+**Contraseña de la cuenta local.** `CHATBOT_ADMIN_PASSWORD` es la contraseña inicial. La cuenta
+local puede cambiarla en *Configuración → Acceso y seguridad → Contraseña de la cuenta local*
+(con la actual; al menos 12 caracteres): se guarda en la base de datos como hash (scrypt) y la
+del `.env` deja de valer. Si se pierde:
+
+```bash
+docker compose exec backend python -m app.admin_password         # pide una nueva
+docker compose exec backend python -m app.admin_password --env   # vuelve a la del .env
+```
 
 **Sesiones privadas (sin LDAP)**: en *Administración → Mensaje inicial → Acceso al chat* se
 puede marcar «Sesiones privadas y temporales» (desactivado por defecto). Cada visitante recibe
 al entrar su propia sesión (`anon:<uuid>`), sin pantalla de inicio de sesión: solo ve sus
-conversaciones y, al pulsar «Terminar sesión» (o al caducar la sesión,
-`CHATBOT_SESSION_MAX_AGE_SECONDS`), empieza una nueva sin conversaciones. Mientras esté
+conversaciones y, al pulsar «Terminar sesión» (o al caducar la sesión tras el tiempo sin
+actividad de *Configuración → Usuarios*), empieza una nueva sin conversaciones. Mientras esté
 activado, el historial compartido no se muestra (no se borra) y vuelve a verse al desactivarlo;
 las conversaciones privadas no aparecen en él. Todas se conservan en la base de datos para
 auditoría y cada sesión queda en el log («Sesión privada», con su `user_id`). Crear sesiones
@@ -882,8 +895,8 @@ Notas:
 - El identificador del usuario es el valor del atributo del identificador en minúsculas.
   Si se cambia ese atributo, los usuarios dejarán de ver sus conversaciones anteriores.
 - Los permisos se leen al iniciar sesión: si se añade o quita a alguien del grupo de
-  administración, el cambio se aplica en su siguiente inicio de sesión (la sesión dura
-  `CHATBOT_SESSION_MAX_AGE_SECONDS`, 8 horas por defecto).
+  administración, el cambio se aplica en su siguiente inicio de sesión (la sesión se cierra
+  tras el tiempo sin actividad de *Configuración → Usuarios*, 8 horas por defecto).
 - Las conversaciones creadas en modo anónimo pertenecen al usuario `anonymous` y no aparecen
   en el historial de nadie al activar LDAP.
 - **Acceso anónimo opcional**: en *Administración → Mensaje inicial → Acceso al chat* se puede

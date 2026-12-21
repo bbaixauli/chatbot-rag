@@ -330,6 +330,21 @@ export const t = {
       busqueda: 'Búsqueda y conversación',
       acceso: 'Acceso y seguridad',
       auditoria: 'Auditoría',
+      general: 'General',
+    },
+    localPassword: {
+      title: 'Contraseña de la cuenta local',
+      description:
+        'La de la cuenta de administración de rescate (CHATBOT_ADMIN_USERNAME). La inicial es la del fichero .env; al cambiarla aquí, esa deja de valer. Si se pierde, se restablece en el servidor con «python -m app.admin_password».',
+      current: 'Contraseña actual',
+      new: 'Contraseña nueva',
+      repeat: 'Repite la contraseña nueva',
+      hint: 'Al menos 12 caracteres.',
+      mismatch: 'Las contraseñas nuevas no coinciden.',
+      save: 'Cambiar la contraseña',
+      saving: 'Cambiando…',
+      saved: 'Contraseña cambiada. Úsala la próxima vez que inicies sesión.',
+      error: 'No se pudo cambiar la contraseña.',
     },
     unsavedChanges: (groups: string) =>
       `Hay cambios sin guardar en ${groups}. ¿Cambiar de apartado y descartarlos?`,
@@ -582,12 +597,33 @@ export const t = {
         },
         hints: {},
       },
+      general: {
+        title: 'General',
+        description: 'Zona horaria y nivel de detalle del registro. Se aplican sin reiniciar.',
+        fields: {
+          timezone: 'Zona horaria',
+          log_level: 'Nivel de log',
+        },
+        hints: {
+          timezone:
+            'Para la hora de la revisión diaria de la auditoría y las fechas del cuadro de mando y de la auditoría. Nombre IANA, p. ej. Europe/Madrid o Atlantic/Canary.',
+          log_level:
+            'DEBUG registra mucho más (útil un rato para diagnosticar). Los workers de indexación lo aplican en su siguiente trabajo.',
+        },
+        options: {
+          DEBUG: 'DEBUG (todo)',
+          INFO: 'INFO (normal)',
+          WARNING: 'WARNING (solo avisos y errores)',
+          ERROR: 'ERROR (solo errores)',
+        },
+      },
       users: {
         title: 'Usuarios',
         description:
-          'Cómo se accede al chat. La cuenta local de administración del fichero .env sigue funcionando siempre.',
+          'Cómo se accede al chat y cuánto dura la sesión. La cuenta local de administración (CHATBOT_ADMIN_USERNAME) sigue funcionando siempre.',
         fields: {
           auth_mode: 'Acceso al chat',
+          session_max_age_seconds: 'Cerrar la sesión tras este tiempo sin actividad (segundos)',
           ldap_url: 'URL del directorio',
           ldap_start_tls: 'Cifrar con StartTLS',
           ldap_ca_cert: 'Certificado de la CA (PEM)',
@@ -605,6 +641,8 @@ export const t = {
         hints: {
           auth_mode:
             'Al guardar, se comprueba que el directorio responde. Las sesiones abiertas del modo anterior se cierran.',
+          session_max_age_seconds:
+            'Del chat y de la administración; se aplica también a las sesiones abiertas. 28800 = 8 horas; como mucho, 30 días (2592000).',
           ldap_url: 'ldaps://servidor:636, o ldap://servidor:389 con StartTLS.',
           ldap_ca_cert:
             'Solo si la CA del directorio no está en el almacén del sistema ni en el fichero de CHATBOT_LDAP_CA_CERT_FILE. Tiene prioridad sobre ese fichero.',

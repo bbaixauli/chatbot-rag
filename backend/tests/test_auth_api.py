@@ -135,6 +135,7 @@ async def test_directory_admins_can_administer(client: AsyncClient) -> None:
         "enabled": True,
         "is_admin": True,
         "is_auditor": True,
+        "is_local": False,
     }
 
     saved = await client.put("/api/v1/admin/prompt", json={"content": "Prompt de Ana"})

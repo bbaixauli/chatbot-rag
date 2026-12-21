@@ -77,6 +77,7 @@ for (const viewport of WIDTHS) {
         ['/admin/config/busqueda', 'Configuración', 'Búsqueda y conversación · Configuración'],
         ['/admin/config/acceso', 'Configuración', 'Acceso y seguridad · Configuración'],
         ['/admin/config/auditoria', 'Configuración', 'Auditoría · Configuración'],
+        ['/admin/config/general', 'Configuración', 'General · Configuración'],
         ['/admin/widget', 'Widget para otras webs'],
       ]) {
         await page.goto(path)

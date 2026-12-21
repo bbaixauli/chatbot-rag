@@ -12,10 +12,11 @@ el prefijo del grupo (`llm.model` ↔ `CHATBOT_LLM_MODEL`).
 
 from typing import Any, ClassVar, Literal, Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from app.core.config import Settings
+from app.core.config import MAX_SESSION_SECONDS, Settings
 from app.core.tls import OutgoingProxy, ProxyMode, no_proxy_entries, parse_certificates
 
 # Los nombres de modelo se guardan en columnas de 255 caracteres (registro de preguntas,
@@ -259,6 +260,37 @@ class RateLimits(ConfigGroup):
     login_per_minute: int = Field(ge=0)
 
 
+class GeneralConfig(ConfigGroup):
+    """Ajustes generales (#164): zona horaria (hora de la revisión de la auditoría, fechas del
+    cuadro de mando y de la auditoría) y nivel de log. Se aplican sin reiniciar."""
+
+    SETTINGS_NAMES: ClassVar[dict[str, str]] = {"timezone": "timezone", "log_level": "log_level"}
+
+    timezone: str = Field(min_length=1, max_length=64)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_timezone(cls, value: str) -> str:
+        value = value.strip()
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(
+                f"No es una zona horaria válida: {value} (p. ej. Europe/Madrid)"
+            ) from exc
+        return value
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper_level(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+
 class UsersConfig(ConfigGroup):
     """Usuarios del chat: anónimos (`none`) o con cuenta del directorio (`ldap`).
 
@@ -283,6 +315,8 @@ class UsersConfig(ConfigGroup):
     )
 
     auth_mode: Literal["none", "ldap"]
+    # Cierre de la sesión tras este tiempo sin actividad (#164): chat y administración.
+    session_max_age_seconds: int = Field(ge=60, le=MAX_SESSION_SECONDS)
     # ldaps://servidor:636 o ldap://servidor:389 (con ldap_start_tls para cifrar).
     ldap_url: str = Field(min_length=1)
     ldap_start_tls: bool
@@ -451,6 +485,7 @@ class TlsConfig(ConfigGroup):
 
 
 GroupName = Literal[
+    "general",
     "llm",
     "embeddings",
     "indexing",
@@ -465,6 +500,7 @@ GroupName = Literal[
 ]
 
 GROUPS: dict[str, type[ConfigGroup]] = {
+    "general": GeneralConfig,
     "llm": LlmConfig,
     "embeddings": EmbeddingConfig,
     "indexing": IndexingConfig,
@@ -484,6 +520,7 @@ class RuntimeConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    general: GeneralConfig
     llm: LlmConfig
     embeddings: EmbeddingConfig
     indexing: IndexingConfig

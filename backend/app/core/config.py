@@ -26,6 +26,10 @@ def _random_secret() -> SecretStr:
     return SecretStr(secrets.token_urlsafe(32))
 
 
+# Tope de la duración de una sesión (la cookie dura esto; la configuración, como mucho).
+MAX_SESSION_SECONDS = 30 * 24 * 3600
+
+
 class Settings(BaseSettings):
     """Parámetros de la aplicación, leídos de variables `CHATBOT_*` (p. ej.
     `CHATBOT_DATA_DIR=/srv/chatbot/data`).
@@ -86,7 +90,8 @@ class Settings(BaseSettings):
     # aleatoria al arrancar (las sesiones se pierden al reiniciar); en producción es
     # obligatoria si hay sesiones (administración o LDAP).
     session_secret: SecretStr = Field(default_factory=_random_secret)
-    session_max_age_seconds: int = Field(default=8 * 3600, gt=0)
+    # Valor inicial del cierre de sesión por inactividad (#164: se cambia en la administración).
+    session_max_age_seconds: int = Field(default=8 * 3600, ge=60, le=MAX_SESSION_SECONDS)
     session_cookie_secure: bool = False
 
     # --- Valores iniciales (#42): usuarios del chat. `none` (anónimo, un único historial) o

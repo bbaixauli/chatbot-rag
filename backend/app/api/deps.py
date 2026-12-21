@@ -7,7 +7,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.runtime_config import RuntimeConfig
+from app.core.runtime_config import GeneralConfig, RuntimeConfig
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -31,4 +31,12 @@ async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
 
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 RuntimeConfigDep = Annotated[RuntimeConfig, Depends(get_runtime_config)]
+
+
+def get_general(config: RuntimeConfigDep) -> GeneralConfig:
+    """Ajustes generales vigentes (#164): zona horaria y nivel de log."""
+    return config.general
+
+
+GeneralDep = Annotated[GeneralConfig, Depends(get_general)]
 DbSession = Annotated[AsyncSession, Depends(get_db)]

@@ -18,13 +18,18 @@ from app.core.auth import (
     AdminDep,
     AdminUser,
     get_staff,
-    verify_admin_credentials,
 )
 from app.core.config import Settings
 from app.core.rate_limit import LoginRateLimit
 from app.core.runtime_config import RuntimeConfig, UsersConfig
 from app.db.models import SystemPromptVersion
 from app.services.access import AccessConfig, AccessRepository
+from app.services.admin_account import (
+    MAX_PASSWORD_LENGTH,
+    password_problem,
+    save_password,
+    verify_local_admin,
+)
 from app.services.chat_config import MAX_SUGGESTED_QUESTIONS, ChatConfig, ChatConfigRepository
 from app.services.chatbots import ChatbotError
 from app.services.prompts import PromptRepository
@@ -48,6 +53,15 @@ class SessionOut(BaseModel):
     # Roles: un auditor sin administración solo ve la auditoría.
     is_admin: bool = False
     is_auditor: bool = False
+    # Es la cuenta local de administración: puede cambiar su contraseña (#164).
+    is_local: bool = False
+
+
+class PasswordChange(BaseModel):
+    """Cambio de la contraseña de la cuenta local (#164)."""
+
+    current_password: str = Field(max_length=MAX_PASSWORD_LENGTH)
+    new_password: str = Field(max_length=MAX_PASSWORD_LENGTH)
 
 
 class PromptOut(BaseModel):
@@ -92,16 +106,25 @@ async def get_session(
     request: Request, settings: SettingsDep, config: RuntimeConfigDep
 ) -> SessionOut:
     staff = get_staff(request, config.users)
-    return _session_out(staff, admin_enabled(settings, config.users))
+    return _session_out(staff, admin_enabled(settings, config.users), _is_local(request, settings))
 
 
-def _session_out(staff: AdminUser | None, enabled: bool) -> SessionOut:
+def _is_local(request: Request, settings: Settings) -> bool:
+    """Si la sesión de administración es la de la cuenta local."""
+    return (
+        settings.admin_password is not None
+        and request.session.get(SESSION_ADMIN_KEY) == settings.admin_username
+    )
+
+
+def _session_out(staff: AdminUser | None, enabled: bool, local: bool = False) -> SessionOut:
     return SessionOut(
         authenticated=staff is not None,
         username=staff.username if staff else None,
         enabled=enabled,
         is_admin=staff.is_admin if staff else False,
         is_auditor=staff.is_auditor if staff else False,
+        is_local=local and staff is not None,
     )
 
 
@@ -132,7 +155,7 @@ async def login(
     is_local = settings.admin_password is not None and body.username == settings.admin_username
     if is_local or not ldap:
         # Las credenciales de la cuenta local nunca se envían al directorio.
-        if not verify_admin_credentials(settings, body.username, body.password):
+        if not await verify_local_admin(db, settings, body.username, body.password):
             await asyncio.sleep(FAILED_LOGIN_DELAY_SECONDS)
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuario o contraseña incorrectos")
         if ldap:
@@ -141,7 +164,7 @@ async def login(
             # Sin LDAP, la sesión privada del chat (si la hay) es independiente: se conserva.
             request.session.pop(SESSION_ADMIN_KEY, None)
         request.session[SESSION_ADMIN_KEY] = body.username
-        return _session_out(get_staff(request, config.users), True)
+        return _session_out(get_staff(request, config.users), True, local=True)
 
     await ldap_login(request, db, body.username, body.password)
     staff = get_staff(request, config.users)
@@ -151,6 +174,38 @@ async def login(
             status.HTTP_403_FORBIDDEN, "Tu usuario no tiene permisos de administración"
         )
     return _session_out(staff, True)
+
+
+@router.put("/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    body: PasswordChange,
+    request: Request,
+    settings: SettingsDep,
+    db: DbSession,
+    _: LoginRateLimit,
+) -> Response:
+    """Cambia la contraseña de la cuenta local de administración (#164), con la actual. Solo
+    desde una sesión de la cuenta local (los administradores del directorio usan la suya)."""
+    if not _is_local(request, settings):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Solo la cuenta local de administración puede cambiar su contraseña aquí",
+        )
+    if not await verify_local_admin(db, settings, settings.admin_username, body.current_password):
+        await asyncio.sleep(FAILED_LOGIN_DELAY_SECONDS)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "La contraseña actual no es correcta")
+    if problem := password_problem(body.new_password):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    if body.new_password == body.current_password:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "La contraseña nueva debe ser distinta"
+        )
+    await save_password(db, body.new_password, settings.admin_username)
+    await db.commit()
+    logger.info(
+        "Contraseña de la cuenta local cambiada", extra={"user_id": settings.admin_username}
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/session", status_code=status.HTTP_204_NO_CONTENT)

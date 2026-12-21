@@ -30,11 +30,13 @@ from app.core.ldap_auth import (
     DirectoryUnavailableError,
     InvalidCredentialsError,
 )
+from app.core.logging import apply_log_level
 from app.core.runtime_config import (
     GROUPS,
     AuditConfig,
     ConfigGroup,
     EmbeddingConfig,
+    GeneralConfig,
     IndexingConfig,
     LlmConfig,
     OcrConfig,
@@ -247,6 +249,8 @@ async def update_config(
         warnings.append(proxy)
     if changed:
         await store.save(group, candidate, admin.username)
+        if isinstance(candidate, GeneralConfig):
+            apply_log_level(candidate.log_level)
         logger.info(
             "Configuración «%s» actualizada: %s",
             group,

@@ -16,9 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 
 from app.api.chatbots import ChatbotSlug, chatbot_not_found
-from app.api.deps import DbSession, SettingsDep
+from app.api.deps import DbSession, GeneralDep
 from app.core.auth import AdminUser, AuditorAccessDep
-from app.core.config import Settings
+from app.core.runtime_config import GeneralConfig
 from app.db.models import AuditAlert, AuditRun, AuditRunStatus, Chatbot, QuestionLog, utcnow
 from app.services import dashboard
 from app.services.audit import (
@@ -84,9 +84,9 @@ def _check_size(size: int) -> None:
         )
 
 
-def _range(settings: Settings, start: date | None, end: date | None) -> DateRange:
+def _range(general: GeneralConfig, start: date | None, end: date | None) -> DateRange:
     try:
-        return DateRange.parse(start, end, settings.zone)
+        return DateRange.parse(start, end, general.zone)
     except DashboardError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
@@ -204,12 +204,12 @@ async def _searched_in(db: DbSession, rows: Sequence[QuestionLog]) -> dict[int, 
 
 
 def _entry(
-    row: QuestionLog, settings: Settings, searched: dict[int, SearchedIn] | None = None
+    row: QuestionLog, general: GeneralConfig, searched: dict[int, SearchedIn] | None = None
 ) -> EntryOut:
     where = (searched or {}).get(row.id)
     return EntryOut(
         id=row.id,
-        asked_at=dashboard.local_time(row.asked_at, settings.zone),
+        asked_at=dashboard.local_time(row.asked_at, general.zone),
         user_id=row.user_id,
         user_display_name=row.user_display_name,
         access_kind=row.access_kind,
@@ -237,12 +237,12 @@ def _entry(
 def _alert(
     alert: AuditAlert,
     entry: QuestionLog,
-    settings: Settings,
+    general: GeneralConfig,
     searched: dict[int, SearchedIn] | None = None,
 ) -> AlertOut:
     return AlertOut(
         id=alert.id,
-        created_at=dashboard.local_time(alert.created_at, settings.zone),
+        created_at=dashboard.local_time(alert.created_at, general.zone),
         run_id=alert.run_id,
         category=alert.category,
         severity=alert.severity,
@@ -253,7 +253,7 @@ def _alert(
         reviewed_by=alert.reviewed_by,
         reviewed_at=alert.reviewed_at,
         note=alert.note,
-        entry=_entry(entry, settings, searched),
+        entry=_entry(entry, general, searched),
     )
 
 
@@ -347,7 +347,7 @@ async def test_email(auditor: AuditorDep, deps: AuditDepsDep) -> Response:
 async def list_alerts(
     _: AuditorDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     alert_status: Annotated[AlertStatus | None, Query(alias="status")] = None,
     category: Annotated[str | None, Query()] = None,
     severity: Annotated[str | None, Query()] = None,
@@ -391,13 +391,13 @@ async def list_alerts(
         total=int(total or 0),
         page=page,
         size=size,
-        items=[_alert(alert, entry, settings, searched) for alert, entry in rows],
+        items=[_alert(alert, entry, general, searched) for alert, entry in rows],
     )
 
 
 @router.patch("/alerts/{alert_id}", response_model=AlertOut)
 async def update_alert(
-    alert_id: int, body: AlertUpdate, auditor: AuditorDep, db: DbSession, settings: SettingsDep
+    alert_id: int, body: AlertUpdate, auditor: AuditorDep, db: DbSession, general: GeneralDep
 ) -> AlertOut:
     alert = await db.get(AuditAlert, alert_id)
     if alert is None:
@@ -414,7 +414,7 @@ async def update_alert(
         "Aviso de auditoría actualizado",
         extra={"user_id": auditor.username, "alert_id": alert_id, "status": body.status},
     )
-    return _alert(alert, entry, settings, await _searched_in(db, [entry]))
+    return _alert(alert, entry, general, await _searched_in(db, [entry]))
 
 
 # --- Registro completo ---
@@ -445,7 +445,7 @@ def _log_conditions(
 async def list_log(
     _: AuditorDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     start: FromDate = None,
     end: ToDate = None,
     user: Annotated[str | None, Query(max_length=255)] = None,
@@ -456,7 +456,7 @@ async def list_log(
 ) -> EntryPage:
     """Registro completo con usuario e IP (filtrable por fechas, usuario e IP)."""
     _check_size(size)
-    conditions = _log_conditions(_range(settings, start, end), user, ip, chatbot_id)
+    conditions = _log_conditions(_range(general, start, end), user, ip, chatbot_id)
     total = await db.scalar(select(func.count()).select_from(QuestionLog).where(*conditions))
     rows = await db.scalars(
         select(QuestionLog)
@@ -471,7 +471,7 @@ async def list_log(
         total=int(total or 0),
         page=page,
         size=size,
-        items=[_entry(r, settings, searched) for r in entries],
+        items=[_entry(r, general, searched) for r in entries],
     )
 
 
@@ -501,9 +501,9 @@ LOG_HEADERS = [
 
 
 def _log_row(
-    row: QuestionLog, settings: Settings, searched: dict[int, SearchedIn], *, as_text: bool
+    row: QuestionLog, general: GeneralConfig, searched: dict[int, SearchedIn], *, as_text: bool
 ) -> list[Any]:
-    asked = dashboard.local_time(row.asked_at, settings.zone)
+    asked = dashboard.local_time(row.asked_at, general.zone)
     documents = ", ".join(
         str(d.get("title") or d.get("filename")) for d in row.cited_documents or []
     )
@@ -535,14 +535,14 @@ def _log_row(
 
 async def _log_rows(
     db: DbSession,
-    settings: Settings,
+    general: GeneralConfig,
     start: date | None,
     end: date | None,
     user: str | None,
     ip: str | None,
     chatbot_id: int | None,
 ) -> tuple[DateRange, list[QuestionLog]]:
-    rng = _range(settings, start, end)
+    rng = _range(general, start, end)
     rows = await db.scalars(
         select(QuestionLog)
         .where(*_log_conditions(rng, user, ip, chatbot_id))
@@ -568,19 +568,19 @@ def _download(content: bytes, media_type: str, rng: DateRange, extension: str) -
 async def export_log_csv(
     _: AuditorDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     start: FromDate = None,
     end: ToDate = None,
     user: Annotated[str | None, Query(max_length=255)] = None,
     ip: Annotated[str | None, Query(max_length=45)] = None,
     chatbot_id: AuditChatbotDep = None,
 ) -> Response:
-    rng, rows = await _log_rows(db, settings, start, end, user, ip, chatbot_id)
+    rng, rows = await _log_rows(db, general, start, end, user, ip, chatbot_id)
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(LOG_HEADERS)
     searched = await _searched_in(db, rows)
-    writer.writerows(_log_row(r, settings, searched, as_text=True) for r in rows)
+    writer.writerows(_log_row(r, general, searched, as_text=True) for r in rows)
     return _download(buffer.getvalue().encode("utf-8"), "text/csv; charset=utf-8", rng, "csv")
 
 
@@ -588,7 +588,7 @@ async def export_log_csv(
 async def export_log_xlsx(
     _: AuditorDep,
     db: DbSession,
-    settings: SettingsDep,
+    general: GeneralDep,
     start: FromDate = None,
     end: ToDate = None,
     user: Annotated[str | None, Query(max_length=255)] = None,
@@ -598,7 +598,7 @@ async def export_log_xlsx(
     from openpyxl import Workbook
     from openpyxl.styles import Font
 
-    rng, rows = await _log_rows(db, settings, start, end, user, ip, chatbot_id)
+    rng, rows = await _log_rows(db, general, start, end, user, ip, chatbot_id)
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Auditoría"
@@ -607,7 +607,7 @@ async def export_log_xlsx(
         cell.font = Font(bold=True)
     searched = await _searched_in(db, rows)
     for row in rows:
-        sheet.append(_log_row(row, settings, searched, as_text=False))
+        sheet.append(_log_row(row, general, searched, as_text=False))
     for (cell,) in sheet.iter_rows(min_row=2, max_col=1):
         cell.number_format = "dd/mm/yyyy hh:mm:ss"
     sheet.freeze_panes = "A2"
