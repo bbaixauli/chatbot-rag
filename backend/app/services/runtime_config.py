@@ -13,13 +13,17 @@ API (`load(seed=True)`):
 
 La API guarda en memoria la configuración vigente y la actualiza al guardar; los workers de
 la cola la vuelven a leer antes de cada trabajo.
+
+Historial (#165): cada vez que se guarda un grupo se registra una versión en
+`config_versions` con sus valores sin los secretos, y se conservan las últimas
+`CONFIG_HISTORY_MAX`. Al arrancar, un grupo sin versiones recibe una con lo guardado.
 """
 
 import asyncio
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import SecretStr, ValidationError
@@ -30,7 +34,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.runtime_config import GROUPS, ConfigGroup, RuntimeConfig
 from app.core.secrets import SecretCipher, SecretUnreadableError
-from app.db.models import DEFAULT_CHATBOT_ID, AppSetting, SystemPromptVersion, utcnow
+from app.db.models import (
+    DEFAULT_CHATBOT_ID,
+    AppSetting,
+    ConfigVersion,
+    SystemPromptVersion,
+    utcnow,
+)
 from app.db.session import DATABASE_NOT_READY, build_engine, build_sessionmaker
 
 logger = logging.getLogger(__name__)
@@ -38,10 +48,23 @@ logger = logging.getLogger(__name__)
 KEY_PREFIX = "config."
 # Autor de los valores copiados de las variables de entorno.
 ENV_AUTHOR = "env"
+# Versiones del historial que se conservan por grupo.
+CONFIG_HISTORY_MAX = 50
 
 
 def setting_key(group: str) -> str:
     return f"{KEY_PREFIX}{group}"
+
+
+def as_utc(moment: datetime) -> datetime:
+    """SQLite devuelve las fechas sin zona horaria (se guardan en UTC)."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def public_values(group: ConfigGroup) -> dict[str, Any]:
+    """Valores de un grupo sin los secretos (historial y exportación)."""
+    values: dict[str, Any] = group.model_dump(mode="json", exclude=set(group.SECRET_FIELDS))
+    return values
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +109,11 @@ class ConfigStore:
                     select(AppSetting).where(AppSetting.key.in_(map(setting_key, GROUPS)))
                 )
             }
+            versioned = (
+                set(await session.scalars(select(ConfigVersion.group).distinct()))
+                if seed
+                else set()
+            )
             groups: dict[str, ConfigGroup] = {}
             info: dict[str, GroupInfo] = {}
             unreadable: set[str] = set()
@@ -105,12 +133,16 @@ class ConfigStore:
                             )
                         )
                         info[name] = GroupInfo(ENV_AUTHOR, now)
+                        self._add_version(session, name, group, ENV_AUTHOR, now)
                         logger.info("Configuración «%s» copiada de las variables CHATBOT_*", name)
                 else:
                     group = self._parse(name, cls, row.value, unreadable)
-                    info[name] = GroupInfo(row.updated_by, row.updated_at)
+                    info[name] = GroupInfo(row.updated_by, as_utc(row.updated_at))
                     if seed:
                         self._warn_ignored_env(name, group, unreadable)
+                        if name not in versioned:
+                            # Guardado antes del historial: lo vigente es su primera versión.
+                            self._add_version(session, name, group, row.updated_by, row.updated_at)
                 groups[name] = group
             if seed:
                 await self._seed_system_prompt(session)
@@ -160,6 +192,9 @@ class ConfigStore:
                 row.value = self._dump(value)
                 row.updated_by = author
                 row.updated_at = now
+            self._add_version(session, name, value, author, now)
+            await session.flush()
+            await self._trim_history(session, name)
             await session.commit()
             self._current = self._current.replace_group(name, value)
             self._info = {**self._info, name: GroupInfo(author, now)}
@@ -168,6 +203,23 @@ class ConfigStore:
                 s for s in self._unreadable if not s.startswith(f"{name}.")
             )
 
+    async def history(self, name: str) -> list[ConfigVersion]:
+        """Versiones guardadas de un grupo, de la más reciente a la más antigua."""
+        async with self._sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    select(ConfigVersion)
+                    .where(ConfigVersion.group == name)
+                    .order_by(ConfigVersion.id.desc())
+                    .limit(CONFIG_HISTORY_MAX)
+                )
+            )
+
+    async def version(self, name: str, version_id: int) -> ConfigVersion | None:
+        async with self._sessionmaker() as session:
+            version = await session.get(ConfigVersion, version_id)
+        return version if version is not None and version.group == name else None
+
     async def reset(self, names: Iterable[str]) -> None:
         """Descarta lo guardado de esos grupos y los vuelve a copiar de `CHATBOT_*`."""
         keys = [setting_key(name) for name in names]
@@ -175,6 +227,24 @@ class ConfigStore:
             await session.execute(delete(AppSetting).where(AppSetting.key.in_(keys)))
             await session.commit()
         await self.load(seed=True)
+
+    @staticmethod
+    def _add_version(
+        session: AsyncSession, name: str, group: ConfigGroup, author: str, when: datetime
+    ) -> None:
+        session.add(
+            ConfigVersion(
+                group=name, value=public_values(group), created_by=author, created_at=when
+            )
+        )
+
+    @staticmethod
+    async def _trim_history(session: AsyncSession, name: str) -> None:
+        old = select(ConfigVersion.id).where(ConfigVersion.group == name)
+        old = old.order_by(ConfigVersion.id.desc()).offset(CONFIG_HISTORY_MAX)
+        ids = list(await session.scalars(old))
+        if ids:
+            await session.execute(delete(ConfigVersion).where(ConfigVersion.id.in_(ids)))
 
     def _dump(self, group: ConfigGroup) -> dict[str, Any]:
         data: dict[str, Any] = group.model_dump(mode="json", exclude=set(group.SECRET_FIELDS))

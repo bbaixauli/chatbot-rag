@@ -967,3 +967,169 @@ describe('ConfigPage', () => {
     )
   })
 })
+
+describe('Historial, exportar e importar (#165)', () => {
+  const versions = [
+    {
+      id: 3,
+      created_by: 'ana',
+      created_at: '2026-12-20T10:00:00Z',
+      values: { model: 'llama3.1', temperature: 0.2 },
+    },
+    {
+      id: 2,
+      created_by: 'admin',
+      created_at: '2026-12-19T10:00:00Z',
+      values: { model: 'llama3', temperature: 0.2 },
+    },
+    {
+      id: 1,
+      created_by: 'env',
+      created_at: '2026-12-18T10:00:00Z',
+      values: { model: 'llama3', temperature: 0.7 },
+    },
+  ]
+
+  it('muestra qué cambió en cada versión y restaura una', async () => {
+    const restored: string[] = []
+    const { config } = configApi({
+      'GET /admin/config/llm/history': () => jsonResponse(versions),
+      'POST /admin/config/llm/history/2/restore': (_init, url) => {
+        restored.push(url)
+        const result: ConfigSaveResult = {
+          group: 'llm',
+          config: {
+            ...config.groups.llm,
+            values: { ...config.groups.llm.values, model: 'llama3' },
+          },
+          requires_reindex: false,
+          warnings: [],
+        }
+        return jsonResponse(result)
+      },
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderApp('/admin/config')
+    const form = await section('Modelo de lenguaje')
+
+    await userEvent.click(form.getByRole('button', { name: 'Historial' }))
+
+    const history = within(await form.findByRole('region', { name: 'Historial de cambios' }))
+    const items = await history.findAllByRole('listitem')
+    expect(history.getByText('Vigente')).toBeVisible()
+    expect(history.getByText('Primera versión guardada.')).toBeVisible()
+    // Cada versión, comparada con la anterior.
+    expect(items[0]).toHaveTextContent('Modelo: llama3 → llama3.1')
+    expect(items[0]).not.toHaveTextContent('Temperatura')
+    expect(history.getByText(/Temperatura/).closest('li')).toHaveTextContent('0.7 → 0.2')
+    // La vigente no se restaura.
+    expect(history.getAllByRole('button', { name: 'Restaurar' })).toHaveLength(2)
+
+    await userEvent.click(history.getAllByRole('button', { name: 'Restaurar' })[0])
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('¿Volver «Modelo de lenguaje»'))
+    await waitFor(() => expect(restored).toHaveLength(1))
+    expect(await form.findByText('Cambios guardados.')).toBeVisible()
+    expect(form.getByLabelText('Modelo')).toHaveValue('llama3')
+  })
+
+  it('exporta con o sin la apariencia', async () => {
+    configApi()
+    renderApp('/admin/config/general')
+    const transfer = within(await screen.findByRole('region', { name: 'Exportar e importar' }))
+    const link = transfer.getByRole('link', { name: 'Exportar la configuración' })
+
+    expect(link).toHaveAttribute('href', '/api/v1/admin/config/export?appearance=true&logo=true')
+    await userEvent.click(transfer.getByLabelText('Incluir la apariencia y el logo'))
+    expect(link).toHaveAttribute('href', '/api/v1/admin/config/export?appearance=false&logo=false')
+  })
+
+  it('importa los apartados elegidos tras ver las diferencias', async () => {
+    const file = { format: 'chatbot-rag-config', format_version: 1, groups: {} }
+    const imported: unknown[] = []
+    configApi({
+      'POST /admin/config/import/preview': () =>
+        jsonResponse({
+          groups: {
+            llm: {
+              changes: [{ field: 'model', current: 'llama3.1', new: 'qwen3' }],
+              ignored: ['api_key'],
+              requires_reindex: false,
+              error: null,
+            },
+            embeddings: {
+              changes: [{ field: 'model', current: 'bge-m3', new: 'e5' }],
+              ignored: [],
+              requires_reindex: true,
+              error: null,
+            },
+            rag: {
+              changes: [],
+              ignored: [],
+              requires_reindex: false,
+              error: 'top_k: debe ser como máximo 50',
+            },
+            chat: { changes: [], ignored: [], requires_reindex: false, error: null },
+          },
+          unknown_groups: ['futuro'],
+          appearance: {
+            changes: [{ field: 'app_name', current: 'Chatbot', new: 'Asistente' }],
+            ignored: [],
+            requires_reindex: false,
+            error: null,
+          },
+          logo: 'unchanged',
+          logo_error: null,
+        }),
+      'POST /admin/config/import': (init) => {
+        imported.push(JSON.parse(init!.body as string))
+        return jsonResponse({
+          groups: {
+            llm: { ok: true, detail: '', warnings: [], requires_reindex: false },
+          },
+          appearance: { ok: true, detail: '', warnings: [], requires_reindex: false },
+          logo: null,
+        })
+      },
+    })
+    renderApp('/admin/config/general')
+    const transfer = within(await screen.findByRole('region', { name: 'Exportar e importar' }))
+
+    await userEvent.upload(
+      transfer.getByLabelText('Fichero que se importa'),
+      new File([JSON.stringify(file)], 'configuracion.json', { type: 'application/json' }),
+    )
+
+    const llm = await transfer.findByRole('checkbox', { name: 'Modelo de lenguaje' })
+    expect(llm).toBeChecked()
+    expect(transfer.getByText(/qwen3/)).toBeVisible()
+    expect(transfer.getByText(/Se ignoran: api_key/)).toBeVisible()
+    expect(transfer.getByText('Habrá que reindexar los documentos.')).toBeVisible()
+    expect(transfer.getByRole('checkbox', { name: 'Recuperación' })).toBeDisabled()
+    expect(transfer.getByText(/No se puede importar: top_k/)).toBeVisible()
+    // Los que no cambian, en una línea.
+    expect(transfer.getByText('Sin cambios: Conversación, Logo.')).toBeVisible()
+    expect(transfer.queryByRole('checkbox', { name: 'Conversación' })).toBeNull()
+    expect(transfer.getByText(/no conoce: futuro/)).toBeVisible()
+
+    // Los embeddings no se importan.
+    await userEvent.click(transfer.getByRole('checkbox', { name: 'Embeddings' }))
+    await userEvent.click(transfer.getByRole('button', { name: 'Importar lo marcado' }))
+
+    expect(await transfer.findByText('Importación terminada.')).toBeVisible()
+    expect(imported).toEqual([{ file, groups: ['llm'], appearance: true, logo: false }])
+  })
+
+  it('avisa si el fichero no es un JSON', async () => {
+    configApi()
+    renderApp('/admin/config/general')
+    const transfer = within(await screen.findByRole('region', { name: 'Exportar e importar' }))
+
+    await userEvent.upload(
+      transfer.getByLabelText('Fichero que se importa'),
+      new File(['no es json'], 'configuracion.json', { type: 'application/json' }),
+    )
+
+    expect(await transfer.findByRole('alert')).toHaveTextContent('El fichero no es un JSON válido.')
+  })
+})

@@ -368,6 +368,70 @@ export const t = {
     reindexStarted: (n: number) =>
       `Reindexación iniciada (${n} ${n === 1 ? 'documento' : 'documentos'}). Sigue el progreso en Documentos.`,
     reindexError: 'No se pudo iniciar la reindexación.',
+    history: {
+      show: 'Historial',
+      hide: 'Ocultar el historial',
+      title: 'Historial de cambios',
+      hint: 'Las últimas 50 versiones guardadas, con lo que cambió en cada una. Las claves y contraseñas no se guardan en el historial: al restaurar se conservan las actuales.',
+      loadError: 'No se pudo cargar el historial.',
+      empty: 'Aún no hay versiones guardadas.',
+      by: (by: string, at: string) =>
+        `${by === 'env' ? 'Fichero .env' : by}, ${new Date(at).toLocaleString('es-ES', {
+          dateStyle: 'short',
+          timeStyle: 'short',
+        })}`,
+      current: 'Vigente',
+      initial: 'Primera versión guardada.',
+      noVisibleChanges: 'Sin cambios en los valores (solo en claves o contraseñas).',
+      restore: 'Restaurar',
+      restoring: 'Restaurando…',
+      confirmRestore: (group: string) =>
+        `¿Volver «${group}» a esta versión? Se guarda como un cambio más y se aplica de inmediato.`,
+      confirmRestoreDirty: (group: string) =>
+        `«${group}» tiene cambios sin guardar que se perderán. ¿Volver a esta versión? Se guarda como un cambio más y se aplica de inmediato.`,
+      restoreError: 'No se pudo restaurar la versión.',
+    },
+    values: {
+      empty: '(vacío)',
+      yes: 'Sí',
+      no: 'No',
+    },
+    transfer: {
+      title: 'Exportar e importar',
+      description:
+        'Copia la configuración de esta instalación a otra: un fichero JSON con todos los apartados, sin claves ni contraseñas. Al importar se ven las diferencias y se eligen los apartados que se aplican; las claves actuales se conservan.',
+      includeAppearance: 'Incluir la apariencia y el logo',
+      export: 'Exportar la configuración',
+      importLabel: 'Fichero que se importa',
+      reading: 'Leyendo el fichero…',
+      notJson: 'El fichero no es un JSON válido.',
+      previewError: 'El fichero no es una exportación de la configuración de esta aplicación.',
+      differences: 'Diferencias con la configuración actual',
+      noChanges: 'Sin cambios.',
+      unchangedList: (names: string) => `Sin cambios: ${names}.`,
+      identical: 'El fichero coincide con la configuración actual: no hay nada que importar.',
+      invalidGroup: (detail: string) => `No se puede importar: ${detail}`,
+      ignored: (fields: string) =>
+        `Se ignoran: ${fields} (claves o campos que esta versión no usa).`,
+      reindex: 'Habrá que reindexar los documentos.',
+      unknownGroups: (groups: string) =>
+        `Apartados del fichero que esta versión no conoce: ${groups}.`,
+      appearance: 'Apariencia',
+      logo: 'Logo',
+      logoStatus: {
+        unchanged: 'Sin cambios.',
+        changed: 'Se sustituye por el del fichero.',
+        removed: 'Se quita (el fichero no tiene logo).',
+        added: 'Se añade el del fichero.',
+      },
+      apply: 'Importar lo marcado',
+      applying: 'Importando…',
+      applyError: 'No se pudo importar.',
+      done: 'Importación terminada.',
+      itemOk: 'Importado.',
+      itemFailed: (detail: string) => `No importado: ${detail}`,
+      cancel: 'Descartar',
+    },
     invalid: 'Revisa los campos marcados.',
     required: 'Obligatorio.',
     range: (min?: number, max?: number) =>

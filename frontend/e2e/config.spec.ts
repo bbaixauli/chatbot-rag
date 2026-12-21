@@ -130,3 +130,43 @@ test('prueba una dirección web sin darla de alta (#162)', async ({ page }) => {
     server.close()
   }
 })
+
+test('historial, exportar e importar la configuración (#165)', async ({ page }) => {
+  await login(page)
+  await openSection(page, 'Búsqueda y conversación')
+  const chat = section(page, 'Conversación')
+  await chat.getByLabel('Longitud máxima del mensaje inicial').fill('1500')
+  await chat.getByRole('button', { name: 'Guardar' }).click()
+  await expect(chat.getByRole('status')).toContainText('Cambios guardados.')
+
+  await chat.getByRole('button', { name: 'Historial' }).click()
+  const history = chat.getByRole('region', { name: 'Historial de cambios' })
+  await expect(history.getByRole('listitem').first()).toContainText('→ 1500')
+
+  // Se exporta con 1500 y se cambia después.
+  await openSection(page, 'General')
+  const transfer = section(page, 'Exportar e importar')
+  const download = page.waitForEvent('download')
+  await transfer.getByRole('link', { name: 'Exportar la configuración' }).click()
+  const exported = await (await download).path()
+  const changed = await page.request.put('/api/v1/admin/config/chat', {
+    data: { welcome_max_length: 1000 },
+  })
+  expect(changed.ok()).toBe(true)
+
+  await transfer.getByLabel('Fichero que se importa').setInputFiles(exported)
+  await expect(transfer.getByRole('checkbox', { name: 'Conversación' })).toBeChecked()
+  await expect(transfer.getByText('1000 → 1500')).toBeVisible()
+  await expect(transfer.getByText(/Sin cambios: General, Modelo de lenguaje/)).toBeVisible()
+  await transfer.getByRole('button', { name: 'Importar lo marcado' }).click()
+  await expect(transfer.getByRole('status')).toContainText('Importación terminada.')
+
+  // Se vuelve a la versión anterior a la importación.
+  await openSection(page, 'Búsqueda y conversación')
+  await expect(chat.getByLabel('Longitud máxima del mensaje inicial')).toHaveValue('1500')
+  await chat.getByRole('button', { name: 'Historial' }).click()
+  page.once('dialog', (dialog) => void dialog.accept())
+  await history.getByRole('button', { name: 'Restaurar' }).first().click()
+  await expect(chat.getByRole('status')).toContainText('Cambios guardados.')
+  await expect(chat.getByLabel('Longitud máxima del mensaje inicial')).toHaveValue('1000')
+})
