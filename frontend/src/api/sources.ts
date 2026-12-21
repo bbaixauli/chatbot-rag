@@ -2,7 +2,7 @@ import { forChatbot } from './chatbots'
 import { apiGet, apiRequest } from './client'
 
 /** Orígenes sincronizados de documentos (#179): carpetas que se revisan periódicamente. */
-export type SourceKind = 'smb' | 'local'
+export type SourceKind = 'smb' | 'webdav' | 'local'
 export type CategoryMode = 'folders' | 'fixed' | 'none'
 
 export interface SyncStats {

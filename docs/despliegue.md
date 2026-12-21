@@ -874,6 +874,14 @@ el nombre del servidor y llegar a su puerto 445 (o el indicado: `\\servidor:1445
 con un usuario con permiso de lectura. La contraseña se guarda cifrada con la clave derivada de
 `CHATBOT_SESSION_SECRET`, como las demás.
 
+**WebDAV.** También se conecta el backend, por HTTPS, con los certificados de confianza y el
+proxy de *Configuración → Conexiones salientes*, como los documentos web. Admite Basic, Digest y
+NTLM (el que pida el servidor; con Negotiate/Kerberos se usa NTLM), así que sirve para Nextcloud,
+ownCloud y SharePoint local con autenticación de Windows. La dirección es la de la carpeta: en
+Nextcloud, `https://nube/remote.php/dav/files/usuario/Carpeta`; en SharePoint, la de la biblioteca
+de documentos (`https://sharepoint/sitios/rrhh/Documentos%20compartidos`). Basta con un usuario con
+permiso de lectura; en Nextcloud conviene una contraseña de aplicación.
+
 **Carpetas del servidor.** Para leer un recurso montado en el host (por ejemplo, un NFS), se monta
 en los contenedores del backend y de los workers, de solo lectura, dentro de una carpeta que se
 habilita con `CHATBOT_SOURCES_LOCAL_ROOT`. Solo se admiten orígenes dentro de ella: sin esta

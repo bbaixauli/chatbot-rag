@@ -263,11 +263,15 @@ revisan solos:
 
 - **Carpeta compartida (SMB)** de Windows o Samba (`\\servidor\recurso\carpeta`), con usuario
   y contraseña (NTLM; `DOMINIO\usuario`) o como invitado. La contraseña se guarda cifrada.
+- **WebDAV**: una carpeta de Nextcloud, ownCloud, SharePoint local (de servidor) u otro servidor
+  WebDAV, por su dirección (`https://nube/remote.php/dav/files/usuario/Normativa`). La
+  autenticación (Basic, Digest o NTLM) se elige según lo que pida el servidor. SharePoint Online
+  no está incluido (#181).
 - **Carpeta del servidor**: un recurso montado en el contenedor, dentro de la carpeta habilitada
   con `CHATBOT_SOURCES_LOCAL_ROOT` (ver la [guía de despliegue](docs/despliegue.md#orígenes-sincronizados)).
 
 Cada revisión lista los ficheros y los compara con los documentos del origen. Los nuevos se dan de
-alta. Los que cambian (otro tamaño o fecha, y otro contenido) se sustituyen y se reindexan. Un
+alta. Los que cambian (otro tamaño o fecha, u otro ETag en WebDAV, y otro contenido) se sustituyen y se reindexan. Un
 fichero movido de carpeta sigue siendo el mismo documento, con la categoría nueva. Los que ya no
 están se borran tras faltar en tantas revisiones seguidas como el límite de los documentos web; si
 el listado falla o sale vacío, no se borra nada. La categoría sale de las carpetas, como en los

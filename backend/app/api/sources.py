@@ -28,6 +28,7 @@ from app.db.models import Category, Document, DocumentSource
 from app.services.runtime_config import as_utc
 from app.services.sources.connectors import SourceError, local_folder, smb_parts
 from app.services.sources.sync import MAX_SOURCE_FILES, SourceSync, build_connector, password_of
+from app.services.sources.webdav import webdav_url
 
 router = APIRouter(prefix="/admin/sources", tags=["documents"])
 
@@ -37,7 +38,7 @@ TEST_TIMEOUT_SECONDS = 60.0
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Location = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1024)]
-Kind = Literal["smb", "local"]
+Kind = Literal["smb", "local", "webdav"]
 CategoryMode = Literal["folders", "fixed", "none"]
 
 
@@ -119,6 +120,8 @@ def _check_location(kind: str, location: str, settings: SettingsDep) -> None:
     try:
         if kind == "smb":
             smb_parts(location)
+        elif kind == "webdav":
+            webdav_url(location)
         else:
             local_folder(location, settings.sources_local_root)
     except SourceError as exc:
@@ -300,7 +303,12 @@ async def test_source(
             return SourceTestOut(ok=False, detail=str(exc))
     try:
         connector = build_connector(
-            body.kind, body.location, body.username or None, password, settings
+            body.kind,
+            body.location,
+            body.username or None,
+            password,
+            settings,
+            request.app.state.config.current.tls,
         )
     except SourceError as exc:
         return SourceTestOut(ok=False, detail=str(exc))

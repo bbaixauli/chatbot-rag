@@ -329,7 +329,7 @@ function SourceEditor(props: {
             onChange={(e) => set('kind', e.target.value as SourceKind)}
             className="campo"
           >
-            {(['smb', 'local'] as const).map((kind) => (
+            {(['smb', 'webdav', 'local'] as const).map((kind) => (
               <option key={kind} value={kind}>
                 {t.sources.kinds[kind]}
               </option>
@@ -349,10 +349,10 @@ function SourceEditor(props: {
             />
           </label>
           <span id={field('location')} className="text-xs text-texto-secundario">
-            {form.kind === 'smb' ? t.sources.hints.smb : t.sources.hints.local}
+            {t.sources.hints[form.kind]}
           </span>
         </div>
-        {form.kind === 'smb' && (
+        {form.kind !== 'local' && (
           <>
             <div className="flex flex-col gap-1">
               <label className="flex flex-col gap-1">

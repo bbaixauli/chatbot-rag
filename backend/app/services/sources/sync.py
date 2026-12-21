@@ -33,7 +33,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.runtime_config import ConfigSource
+from app.core.runtime_config import ConfigSource, TlsConfig
 from app.core.secrets import SecretCipher, SecretUnreadableError
 from app.db.models import Document, DocumentSource, utcnow
 from app.services.categories import find_or_create_category, folder_category_name
@@ -48,6 +48,7 @@ from app.services.sources.connectors import (
     SmbConnector,
     SourceError,
 )
+from app.services.sources.webdav import WebDavConnector
 from app.services.tasks import SYNC_SOURCE, TaskRunner
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ MAX_SOURCE_FILES = 5000
 # Errores de ficheros que se guardan con las cifras de la revisión.
 MAX_REPORTED = 20
 
-KINDS = ("smb", "local")
+KINDS = ("smb", "local", "webdav")
 CATEGORY_MODES = ("folders", "fixed", "none")
 
 
@@ -96,12 +97,19 @@ def password_of(source: DocumentSource, cipher: SecretCipher) -> str | None:
 
 
 def build_connector(
-    kind: str, location: str, username: str | None, password: str | None, settings: Settings
+    kind: str,
+    location: str,
+    username: str | None,
+    password: str | None,
+    settings: Settings,
+    tls: TlsConfig,
 ) -> Connector:
     if kind == "local":
         return LocalConnector(location, settings.sources_local_root)
     if kind == "smb":
         return SmbConnector(location, username, password)
+    if kind == "webdav":
+        return WebDavConnector(location, username, password, tls)
     raise SourceError(f"Tipo de origen desconocido: {kind}")
 
 
@@ -237,6 +245,7 @@ class SourceSync:
                 source.username,
                 password_of(source, self.cipher),
                 self._settings,
+                self._config.current.tls,
             )
             await self._sync(source, connector, stats)
         except SourceError as exc:

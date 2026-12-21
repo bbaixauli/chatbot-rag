@@ -42,10 +42,14 @@ class RemoteFile:
     path: str
     size: int
     modified: datetime | None
+    # Etiqueta de la versión que da el servidor (WebDAV), si la da.
+    etag: str | None = None
 
     @property
     def version(self) -> str:
         """Identifica la versión del fichero: si cambia, puede haber cambiado su contenido."""
+        if self.etag:
+            return f"etag:{self.etag}"[:255]
         stamp = self.modified.isoformat() if self.modified else "-"
         return f"{self.size}:{stamp}"
 
