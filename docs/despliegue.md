@@ -383,6 +383,41 @@ cola (`CHATBOT_VECTOR_STORE`, `CHATBOT_QDRANT_*`, `CHATBOT_TASK_RUNNER`, `CHATBO
   direcciones (proxy de salida, DNS interno). Como pueden llegar a servicios internos, conviene
   limitar los **dominios permitidos** a los de la intranet o las webs de la organización.
 
+#### Historial de cambios
+
+Cada grupo tiene un botón **Historial**: las últimas 50 versiones guardadas (quién y cuándo),
+con lo que cambió respecto a la anterior, y **Restaurar** para volver a una de ellas. Restaurar
+se guarda como un cambio más, con las mismas comprobaciones y avisos que al guardar a mano
+(p. ej. «hay que reindexar»). Las claves y contraseñas no se guardan en el historial: al
+restaurar se conservan las actuales. Al actualizar, lo que ya estaba guardado pasa a ser la
+primera versión de cada grupo.
+
+#### Exportar e importar
+
+En *Configuración → General → Exportar e importar* se descarga un fichero JSON con todos los
+grupos y, si se marca, la apariencia y el logo, **sin claves ni contraseñas**. Al importarlo en
+otra instalación se ven las diferencias con la configuración actual, apartado por apartado, y
+se eligen los que se aplican. Cada uno se guarda como si se hiciera a mano (con sus
+comprobaciones y su versión en el historial); los que no son válidos se señalan y no se
+aplican. Las claves no se importan aunque se añadan al fichero: se conservan las de la
+instalación. Los chatbots, sus textos y sus documentos no forman parte del fichero.
+
+También por la API, con una sesión de administración:
+
+```bash
+# Inicia sesión y guarda la cookie
+curl -c sesion.txt -H 'Content-Type: application/json' \
+  -d '{"username": "admin", "password": "…"}' https://chatbot.ejemplo.es/api/v1/admin/session
+# Exporta (sin apariencia ni logo: ?appearance=false&logo=false)
+curl -b sesion.txt -o configuracion.json https://chatbot.ejemplo.es/api/v1/admin/config/export
+# Diferencias, sin aplicar nada
+curl -b sesion.txt -H 'Content-Type: application/json' -d @configuracion.json \
+  https://chatbot.ejemplo.es/api/v1/admin/config/import/preview
+# Aplica los grupos elegidos (y, si se indica, "appearance": true y "logo": true)
+jq '{file: ., groups: ["rag", "chat"]}' configuracion.json | curl -b sesion.txt \
+  -H 'Content-Type: application/json' -d @- https://chatbot.ejemplo.es/api/v1/admin/config/import
+```
+
 #### Certificados de una CA propia
 
 Las conexiones HTTPS con los servidores de los **documentos web**, del **modelo de lenguaje** y

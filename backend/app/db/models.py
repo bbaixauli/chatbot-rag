@@ -255,6 +255,20 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ConfigVersion(Base):
+    """Versión guardada de un grupo de configuración (#165), sin los secretos. Se conservan
+    las últimas `CONFIG_HISTORY_MAX` de cada grupo."""
+
+    __tablename__ = "config_versions"
+    __table_args__ = (Index("ix_config_versions_group_id", "group", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group: Mapped[str] = mapped_column(String(32))
+    value: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Message(Base):
     """Mensaje dentro de una conversación."""
 

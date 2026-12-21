@@ -28,6 +28,9 @@ import { reindexAll } from '../../api/documents'
 import { usePageTitle } from '../../hooks/usePageTitle'
 import { t } from '../../i18n/es'
 import { AUTH_SESSION_KEY } from '../../auth/session'
+import { ConfigHistory } from './ConfigHistory'
+import { configHistoryKey } from './configValues'
+import { ConfigTransfer } from './ConfigTransfer'
 import { ADMIN_SESSION_KEY, useAdminSession } from './session'
 
 type FieldKind =
@@ -413,6 +416,8 @@ export function ConfigPage() {
   const session = useAdminSession()
   // Grupos del apartado con cambios sin guardar: se avisa antes de dejarlos (se perderían).
   const dirtyGroups = useRef(new Set<ConfigGroupName>())
+  // Tras importar, los formularios vuelven a partir de lo guardado.
+  const [imports, setImports] = useState(0)
 
   // Si la sesión ha caducado, se vuelve a comprobar y el guard redirige al login.
   const unauthorized = config.error instanceof ApiError && config.error.status === 401
@@ -490,7 +495,7 @@ export function ConfigPage() {
           (section.groups as readonly ConfigGroupName[]).includes(spec.name),
         ).map((spec) => (
           <GroupForm
-            key={spec.name}
+            key={`${spec.name}-${imports}`}
             spec={spec}
             group={config.data.groups[spec.name]}
             providers={
@@ -504,6 +509,9 @@ export function ConfigPage() {
         ))
       )}
       {section.slug === 'acceso' && session.data?.is_local && <LocalPasswordForm />}
+      {section.slug === 'general' && config.isSuccess && (
+        <ConfigTransfer onImported={() => setImports((n) => n + 1)} />
+      )}
     </div>
   )
 }
@@ -605,19 +613,26 @@ function GroupForm(props: {
   const [result, setResult] = useState<ConfigSaveResult | null>(null)
   const [testUser, setTestUser] = useState({ username: '', password: '' })
   const [testUrl, setTestUrl] = useState('')
+  const [showHistory, setShowHistory] = useState(false)
   const testUrlId = useId()
   // Textos de «Probar una dirección»: los de Conexiones salientes (#161) o los de Documentos web.
   const urlTexts = spec.name === 'tls' ? t.config.testConnection : t.config.testUrl
   const queryClient = useQueryClient()
 
+  /** El formulario vuelve a partir de lo guardado (los secretos, vacíos). */
+  function applySaved(data: ConfigSaveResult) {
+    setState(initialState(data.config))
+    setShowErrors(false)
+    setResult(data)
+    test.reset()
+    props.onSaved(data)
+  }
+
   const save = useMutation({
     mutationFn: (changes: ConfigChanges) => saveConfigGroup(spec.name, changes),
     onSuccess: (data) => {
-      // El formulario vuelve a partir de lo guardado (los secretos, vacíos).
-      setState(initialState(data.config))
-      setShowErrors(false)
-      setResult(data)
-      props.onSaved(data)
+      applySaved(data)
+      void queryClient.invalidateQueries({ queryKey: configHistoryKey(spec.name) })
     },
   })
   const test = useMutation({
@@ -680,17 +695,28 @@ function GroupForm(props: {
       aria-labelledby={headingId}
       className="flex flex-col gap-4 rounded-lg border border-borde bg-fondo p-4 md:p-6"
     >
-      <div>
-        <h2 id={headingId} className="text-lg font-bold">
-          {texts.title}
-        </h2>
-        <p className="text-sm text-texto-secundario">{texts.description}</p>
-        <p className="text-xs text-texto-secundario">
-          {group.updated_by === 'env' || !group.updated_at
-            ? t.config.fromEnv
-            : t.config.updated(group.updated_by, group.updated_at)}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id={headingId} className="text-lg font-bold">
+            {texts.title}
+          </h2>
+          <p className="text-sm text-texto-secundario">{texts.description}</p>
+          <p className="text-xs text-texto-secundario">
+            {group.updated_by === 'env' || !group.updated_at
+              ? t.config.fromEnv
+              : t.config.updated(group.updated_by, group.updated_at)}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-secundario text-sm"
+          aria-expanded={showHistory}
+          onClick={() => setShowHistory((shown) => !shown)}
+        >
+          {showHistory ? t.config.history.hide : t.config.history.show}
+        </button>
       </div>
+      {showHistory && <ConfigHistory group={spec.name} dirty={dirty} onRestored={applySaved} />}
       <form
         noValidate
         aria-labelledby={headingId}

@@ -105,7 +105,7 @@ class TestOut(BaseModel):
     detail: str
 
 
-def _store(request: Request) -> ConfigStore:
+def store_of(request: Request) -> ConfigStore:
     store: ConfigStore = request.app.state.config
     return store
 
@@ -115,7 +115,7 @@ def _documents(request: Request) -> DocumentService:
     return documents
 
 
-def _group_class(name: str) -> type[ConfigGroup]:
+def group_class(name: str) -> type[ConfigGroup]:
     cls = GROUPS.get(name)
     if cls is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Grupo de configuración desconocido")
@@ -132,7 +132,7 @@ def _providers(settings: Settings) -> dict[str, list[str]]:
     return {"llm": allowed(LlmConfig), "embeddings": allowed(EmbeddingConfig)}
 
 
-def _group_out(store: ConfigStore, name: str) -> GroupOut:
+def group_out(store: ConfigStore, name: str) -> GroupOut:
     group = store.current.group(name)
     values: dict[str, Any] = group.model_dump(mode="json", exclude=set(group.SECRET_FIELDS))
     for field in group.SECRET_FIELDS:
@@ -157,11 +157,11 @@ def _error_detail(exc: ValidationError) -> str:
     )
 
 
-def _candidate(
+def candidate_for(
     name: str, store: ConfigStore, settings: Settings, body: dict[str, Any]
 ) -> ConfigGroup:
     """Valores actuales del grupo con los cambios de `body` aplicados y validados."""
-    cls = _group_class(name)
+    cls = group_class(name)
     current = store.current.group(name)
     values = {field: getattr(current, field) for field in cls.model_fields}
     changes = dict(body)
@@ -201,15 +201,15 @@ def _candidate(
     return candidate
 
 
-def _changed(old: ConfigGroup, new: ConfigGroup) -> list[str]:
+def changed_fields(old: ConfigGroup, new: ConfigGroup) -> list[str]:
     return [field for field in type(old).model_fields if getattr(old, field) != getattr(new, field)]
 
 
 @router.get("", response_model=ConfigOut)
 async def get_config(_: AdminDep, request: Request, settings: SettingsDep) -> ConfigOut:
-    store = _store(request)
+    store = store_of(request)
     return ConfigOut(
-        groups={name: _group_out(store, name) for name in GROUPS},
+        groups={name: group_out(store, name) for name in GROUPS},
         providers=_providers(settings),
     )
 
@@ -218,10 +218,18 @@ async def get_config(_: AdminDep, request: Request, settings: SettingsDep) -> Co
 async def update_config(
     group: str, body: ConfigBody, admin: AdminDep, request: Request, settings: SettingsDep
 ) -> SaveOut:
-    store = _store(request)
-    candidate = _candidate(group, store, settings, body)
+    return await apply_change(group, body, admin.username, request, settings)
+
+
+async def apply_change(
+    group: str, body: dict[str, Any], author: str, request: Request, settings: Settings
+) -> SaveOut:
+    """Valida y guarda los cambios de un grupo, con sus salvaguardas y avisos. También al
+    restaurar una versión o importar un fichero (#165)."""
+    store = store_of(request)
+    candidate = candidate_for(group, store, settings, body)
     current = store.current.group(group)
-    changed = _changed(current, candidate)
+    changed = changed_fields(current, candidate)
     requires_reindex = any(field in candidate.REINDEX_FIELDS for field in changed)
     warnings: list[str] = []
     if requires_reindex:
@@ -248,18 +256,18 @@ async def update_config(
     ):
         warnings.append(proxy)
     if changed:
-        await store.save(group, candidate, admin.username)
+        await store.save(group, candidate, author)
         if isinstance(candidate, GeneralConfig):
             apply_log_level(candidate.log_level)
         logger.info(
             "Configuración «%s» actualizada: %s",
             group,
             ", ".join(changed),
-            extra={"user_id": admin.username},
+            extra={"user_id": author},
         )
     return SaveOut(
         group=group,
-        config=_group_out(store, group),
+        config=group_out(store, group),
         requires_reindex=requires_reindex,
         warnings=warnings,
     )
@@ -292,11 +300,11 @@ async def check_connection(
     """
     if group not in TESTABLE:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Este grupo no tiene prueba de conexión")
-    store = _store(request)
+    store = store_of(request)
     values = dict(body)
     test_user = [str(values.pop(field, "") or "") for field in TEST_USER_FIELDS]
     test_url = str(values.pop(TEST_URL_FIELD, "") or "").strip()
-    candidate = _candidate(group, store, settings, values)
+    candidate = candidate_for(group, store, settings, values)
     try:
         async with asyncio.timeout(TEST_TIMEOUT_SECONDS):
             if isinstance(candidate, LlmConfig):

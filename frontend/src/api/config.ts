@@ -1,4 +1,4 @@
-import { apiGet, apiRequest } from './client'
+import { API_BASE, apiGet, apiRequest } from './client'
 
 /** Grupos de la configuración editable (ver backend/app/core/runtime_config.py). */
 export type ConfigGroupName =
@@ -84,4 +84,74 @@ export const checkConnection = (
   apiRequest<ConnectionCheck>(`/admin/config/${group}/test`, {
     method: 'POST',
     body: JSON.stringify(changes),
+  })
+
+/** Versión guardada de un grupo (#165), sin los secretos. */
+export interface ConfigVersion {
+  id: number
+  created_by: string
+  created_at: string
+  values: Record<string, unknown>
+}
+
+export const getConfigHistory = (group: ConfigGroupName) =>
+  apiGet<ConfigVersion[]>(`/admin/config/${group}/history`)
+
+export const restoreConfigVersion = (group: ConfigGroupName, id: number) =>
+  apiRequest<ConfigSaveResult>(`/admin/config/${group}/history/${id}/restore`, { method: 'POST' })
+
+/** Dirección del fichero de exportación (lo descarga el navegador). */
+export const configExportUrl = (appearance: boolean) =>
+  `${API_BASE}/admin/config/export?appearance=${appearance}&logo=${appearance}`
+
+/** Fichero exportado: se envía tal cual para importarlo. */
+export type ConfigFile = Record<string, unknown>
+
+export interface FieldChange {
+  field: string
+  current: unknown
+  new: unknown
+}
+
+export interface ImportGroupPreview {
+  changes: FieldChange[]
+  ignored: string[]
+  requires_reindex: boolean
+  error: string | null
+}
+
+export interface ImportPreview {
+  groups: Partial<Record<ConfigGroupName, ImportGroupPreview>>
+  unknown_groups: string[]
+  appearance: ImportGroupPreview | null
+  logo: 'unchanged' | 'changed' | 'removed' | 'added' | null
+  logo_error: string | null
+}
+
+export interface ImportItemResult {
+  ok: boolean
+  detail: string
+  warnings: string[]
+  requires_reindex: boolean
+}
+
+export interface ImportResult {
+  groups: Partial<Record<ConfigGroupName, ImportItemResult>>
+  appearance: ImportItemResult | null
+  logo: ImportItemResult | null
+}
+
+export const previewConfigImport = (file: ConfigFile) =>
+  apiRequest<ImportPreview>('/admin/config/import/preview', {
+    method: 'POST',
+    body: JSON.stringify(file),
+  })
+
+export const importConfig = (
+  file: ConfigFile,
+  choice: { groups: ConfigGroupName[]; appearance: boolean; logo: boolean },
+) =>
+  apiRequest<ImportResult>('/admin/config/import', {
+    method: 'POST',
+    body: JSON.stringify({ file, ...choice }),
   })
