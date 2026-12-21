@@ -7,12 +7,13 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
+import httpx2
 import openai
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from app.core.runtime_config import ConfigSource, LlmConfig, TlsConfig
-from app.core.tls import certificate_error, ssl_context
+from app.core.tls import certificate_error, client_options
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +97,7 @@ class OpenAICompatibleClient:
         self._model = config.model
         self._temperature = config.temperature
         self._strict_x509 = tls.strict_x509
+        self._proxy = tls.proxy
         self._base_url = config.base_url
         # Se pide el recuento de tokens (#73) salvo que el servidor no admita la opción.
         self._usage_supported = True
@@ -145,7 +147,9 @@ class OpenAICompatibleClient:
                     usage.prompt_tokens = chunk.usage.prompt_tokens
                     usage.completion_tokens = chunk.usage.completion_tokens
         except openai.OpenAIError as exc:
-            certificate = await certificate_error(exc, self._strict_x509, url=self._base_url)
+            certificate = await certificate_error(
+                exc, self._strict_x509, url=self._base_url, proxy=self._proxy
+            )
             detail = certificate or str(exc)
             raise LLMError(
                 f"Error del modelo de lenguaje ({type(exc).__name__}): {detail}",
@@ -217,8 +221,11 @@ def api_key_value(config: LlmConfig) -> str:
 
 
 def http_client(tls: TlsConfig) -> openai.DefaultAsyncHttpxClient:
-    """Cliente HTTP del SDK de OpenAI con los certificados de confianza configurados."""
-    return openai.DefaultAsyncHttpxClient(verify=ssl_context(tls.ca_certs, tls.strict_x509))
+    """Cliente HTTP del SDK de OpenAI con los certificados de confianza y el proxy de salida
+    configurados (#89, #161)."""
+    return openai.DefaultAsyncHttpxClient(
+        **client_options(httpx2, tls.ca_certs, tls.strict_x509, tls.proxy)
+    )
 
 
 def build_llm_client(config: LlmConfig, tls: TlsConfig = DEFAULT_TLS) -> LLMClient:

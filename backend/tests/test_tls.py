@@ -163,7 +163,7 @@ async def test_web_downloads_use_the_trusted_certificates(server: TlsServer) -> 
     assert message.startswith(f"El certificado del servidor {_server(server)} no es de una CA")
     assert ISSUER in message
     assert "proxy" not in message
-    assert "Administración → Configuración → Certificados" in message
+    assert "Administración → Configuración → Acceso y seguridad → Conexiones salientes" in message
 
     with pytest.raises(WebError, match=STRICT) as strict:
         await _fetch(server, _tls(server))
@@ -212,7 +212,7 @@ async def test_the_error_warns_about_the_outgoing_proxy(
         await _fetch(server, _tls())
     message = str(error.value)
     assert f"La conexión pasa por el proxy {proxy.url}: si inspecciona TLS" in message
-    assert "incluye localhost en NO_PROXY" in message
+    assert "excluye localhost del proxy (NO_PROXY o «Sin proxy para»" in message
     assert "clave" not in message
     # El emisor se lee también a través del proxy (descarga y lectura del certificado).
     assert ISSUER in message
@@ -327,7 +327,16 @@ def test_clients_are_recreated_when_the_certificates_change(server: TlsServer) -
 
 async def test_certificates_in_the_administration(admin: AsyncClient, server: TlsServer) -> None:
     group = (await admin.get(CONFIG)).json()["groups"]["tls"]
-    assert group["values"] == {"ca_certs": None, "strict_x509": True}
+    assert group["values"] == {
+        "ca_certs": None,
+        "strict_x509": True,
+        # Proxy de salida (#161): el del entorno, como hasta ahora.
+        "proxy_mode": "environment",
+        "proxy_url": None,
+        "proxy_username": None,
+        "proxy_password": {"configured": False, "unreadable": False},
+        "no_proxy": "",
+    }
 
     invalid = await admin.put(f"{CONFIG}/tls", json={"ca_certs": "no es un certificado"})
     assert invalid.status_code == 422

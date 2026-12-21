@@ -59,6 +59,7 @@ const stripRepeatedLines = (state: FormState) => state.values.strip_repeated_lin
 const contextPrefix = (state: FormState) => state.values.context_prefix === true
 const webRefresh = (state: FormState) => state.values.refresh_enabled === true
 const ocrEnabled = (state: FormState) => state.values.enabled === true
+const manualProxy = (state: FormState) => state.values.proxy_mode === 'manual'
 
 // Rangos: los mismos que valida el servidor (backend/app/core/runtime_config.py).
 const GROUPS: GroupSpec[] = [
@@ -276,9 +277,17 @@ const GROUPS: GroupSpec[] = [
   },
   {
     name: 'tls',
+    testable: true,
+    testKind: 'url',
     fields: [
       { name: 'ca_certs', kind: 'textarea', optional: true },
       { name: 'strict_x509', kind: 'boolean' },
+      // Proxy de salida (#161).
+      { name: 'proxy_mode', kind: 'select', options: ['environment', 'manual', 'none'] },
+      { name: 'proxy_url', kind: 'url', optional: true, visible: manualProxy },
+      { name: 'proxy_username', kind: 'text', optional: true, visible: manualProxy },
+      { name: 'proxy_password', kind: 'secret', visible: manualProxy },
+      { name: 'no_proxy', kind: 'text', optional: true, visible: manualProxy },
     ],
   },
 ]
@@ -494,6 +503,8 @@ function GroupForm(props: {
   const [testUser, setTestUser] = useState({ username: '', password: '' })
   const [testUrl, setTestUrl] = useState('')
   const testUrlId = useId()
+  // Textos de «Probar una dirección»: los de Conexiones salientes (#161) o los de Documentos web.
+  const urlTexts = spec.name === 'tls' ? t.config.testConnection : t.config.testUrl
   const queryClient = useQueryClient()
 
   const save = useMutation({
@@ -612,13 +623,13 @@ function GroupForm(props: {
 
         {spec.testKind === 'url' && (
           <fieldset className="flex flex-col gap-2 rounded border border-borde p-3">
-            <legend className="px-1 text-sm font-medium">{t.config.testUrl.legend}</legend>
+            <legend className="px-1 text-sm font-medium">{urlTexts.legend}</legend>
             <p id={`${testUrlId}-hint`} className="text-xs text-texto-secundario">
-              {t.config.testUrl.hint}
+              {urlTexts.hint}
             </p>
             <div className="flex flex-wrap items-end gap-2">
               <label className="flex grow flex-col gap-1 text-sm">
-                {t.config.testUrl.label}
+                {urlTexts.label}
                 <input
                   type="url"
                   value={testUrl}
@@ -639,7 +650,7 @@ function GroupForm(props: {
                   submitIfValid((changes) => test.mutate({ ...changes, test_url: testUrl.trim() }))
                 }
               >
-                {test.isPending ? t.config.testing : t.config.testUrl.button}
+                {test.isPending ? t.config.testing : urlTexts.button}
               </button>
             </div>
           </fieldset>
@@ -815,7 +826,9 @@ function Field(props: {
         >
           {(field.options ?? []).map((option) => (
             <option key={option} value={option}>
-              {t.config.options[option] ?? option}
+              {(texts as { options?: Record<string, string> }).options?.[option] ??
+                t.config.options[option] ??
+                option}
             </option>
           ))}
         </select>

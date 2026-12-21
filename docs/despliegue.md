@@ -355,8 +355,8 @@ Las conexiones HTTPS con los servidores de los **documentos web**, del **modelo 
 de los **embeddings** solo confían en las CA públicas (las del paquete `certifi`, no las del
 sistema): **instalar la CA de la organización en el contenedor no sirve**. Si alguno de esos
 servidores usa un certificado de una CA propia, pega su certificado (PEM, uno o varios, con las
-líneas `BEGIN`/`END CERTIFICATE`) en *Administración → Configuración → Certificados →
-Certificados de confianza*. Se suman a las CA públicas y se aplican sin reiniciar (también en
+líneas `BEGIN`/`END CERTIFICATE`) en *Administración → Configuración → Acceso y seguridad →
+Conexiones salientes → Certificados de confianza*. Se suman a las CA públicas y se aplican sin reiniciar (también en
 **Probar conexión**). El directorio LDAP tiene su propio certificado, en *Usuarios*.
 
 La **comprobación X.509 estricta** (activada por defecto) exige que los certificados cumplan el
@@ -372,24 +372,37 @@ redirecciones, el servidor es el del salto que falla: «El certificado del servi
 sso.ejemplo.org:443 (al que redirige intranet.ejemplo.org:443)…». Así se ve si el problema es la
 web pedida, otro servidor al que redirige (p. ej. un SSO) o un proxy.
 
-**Proxy de salida con inspección TLS.** Si las conexiones salen por un proxy (`HTTPS_PROXY`,
-`HTTP_PROXY` o `ALL_PROXY` en el entorno de los contenedores del backend y los workers) y el
-servidor no está en `NO_PROXY`, el error lo avisa: «La conexión pasa por el proxy
+**Proxy de salida.** En *Conexiones salientes → Proxy de salida* (#161) se elige, sin reiniciar:
+
+- **El del entorno del servidor** (por defecto): `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` y
+  `NO_PROXY` del entorno de los contenedores del backend y los workers, como hasta ahora.
+- **Este proxy**: su dirección (`http://proxy.ejemplo.org:3128`), el usuario y la contraseña si
+  los pide (la contraseña se guarda cifrada) y **Sin proxy para**: servidores o dominios,
+  separados por comas, que se conectan directamente (`ejemplo.org` incluye sus subdominios;
+  también en cada salto de una redirección). Ignora las variables del entorno.
+- **Sin proxy**: siempre directo, aunque el entorno indique uno.
+
+Se aplica a los documentos web, al modelo de lenguaje, a los embeddings, al OCR y al
+tokenizador; no al directorio LDAP ni a S3 (que usa el proxy del entorno). **Probar una
+dirección** conecta con los valores del formulario, sin guardarlos, y dice si pasa por el proxy,
+con qué servidor y, si falla el certificado, quién lo emite.
+
+**Proxy de salida con inspección TLS.** Si las conexiones salen por un proxy y el servidor no
+está excluido, el error lo avisa: «La conexión pasa por el proxy
 http://proxy.ejemplo.org:3128…». Un proxy que inspecciona TLS vuelve a firmar el tráfico con su
 propia CA, así que el emisor que muestra el error es la CA del proxy, no la del servidor (y por
 eso falla aunque la CA de la web esté configurada). Hay dos soluciones:
 
 - **Añadir la CA del proxy** en *Certificados de confianza*, junto a las demás, si las
   conexiones deben pasar por él.
-- **Excluir el servidor del proxy** con `NO_PROXY` (nombres o dominios separados por comas;
-  `ejemplo.org` incluye sus subdominios), lo habitual para los servidores internos (modelo,
-  embeddings, intranet):
+- **Excluir el servidor del proxy**, lo habitual para los servidores internos (modelo,
+  embeddings, intranet): en **Sin proxy para**, con el proxy configurado en la administración,
+  o con `NO_PROXY` si se usa el del entorno (en el mismo entorno que `HTTPS_PROXY`, reiniciando
+  los contenedores):
 
   ```bash
   NO_PROXY=localhost,127.0.0.1,.intranet.ejemplo.org,vllm.ejemplo.org
   ```
-
-  Defínelo en el mismo entorno que `HTTPS_PROXY` y reinicia los contenedores.
 
 El usuario y la contraseña del proxy, si los lleva su dirección, no aparecen en los mensajes.
 

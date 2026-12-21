@@ -16,6 +16,7 @@ import functools
 import ssl
 import urllib.request
 from dataclasses import dataclass
+from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
 import certifi
@@ -35,7 +36,7 @@ _UNTRUSTED = (
 _EXPIRED = ("certificate has expired", "certificate is not yet valid")
 _NAME = ("hostname mismatch", "ip address mismatch")
 
-WHERE = "Administración → Configuración → Certificados"
+WHERE = "Administración → Configuración → Acceso y seguridad → Conexiones salientes"
 # Tiempo máximo para leer el certificado del servidor que falla (solo para el mensaje).
 PROBE_TIMEOUT_SECONDS = 5.0
 _DEFAULT_PORTS = {"https": 443, "http": 80}
@@ -129,14 +130,93 @@ def failed_server(exc: BaseException) -> Server | None:
     return None
 
 
-def proxy_for(server: Server) -> str | None:
-    """Proxy de salida por el que pasa la conexión según `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`
-    y `NO_PROXY` (como httpx), sin usuario ni contraseña."""
-    proxies = urllib.request.getproxies_environment()
-    proxy = proxies.get(server.scheme) or proxies.get("all")
-    if not proxy or _no_proxy(server.host, proxies.get("no", "")):
-        return None
-    return _without_credentials(proxy)
+ProxyMode = Literal["environment", "manual", "none"]
+
+
+@dataclass(frozen=True, slots=True)
+class OutgoingProxy:
+    """Proxy de las conexiones salientes (#161): el del entorno (`HTTPS_PROXY`, `NO_PROXY`…,
+    como hasta ahora), uno configurado en la administración con sus excepciones, o ninguno.
+    `url` lleva el usuario y la contraseña, si los tiene: no se muestra tal cual."""
+
+    mode: ProxyMode = "environment"
+    url: str | None = None
+    no_proxy: str = ""
+
+    def for_server(self, server: Server) -> str | None:
+        """Proxy (con credenciales) por el que pasa la conexión con `server`, o `None`."""
+        if self.mode == "none":
+            return None
+        if self.mode == "manual":
+            if not self.url or _no_proxy(server.host, self.no_proxy):
+                return None
+            return self.url
+        proxies = urllib.request.getproxies_environment()
+        proxy = proxies.get(server.scheme) or proxies.get("all")
+        if not proxy or _no_proxy(server.host, proxies.get("no", "")):
+            return None
+        return proxy
+
+
+# Sin configurar: el proxy del entorno, como httpx.
+ENVIRONMENT_PROXY = OutgoingProxy()
+
+
+def proxy_for(server: Server, proxy: OutgoingProxy = ENVIRONMENT_PROXY) -> str | None:
+    """Proxy de salida por el que pasa la conexión con `server`, sin usuario ni contraseña."""
+    url = proxy.for_server(server)
+    return _without_credentials(url) if url else None
+
+
+def no_proxy_entries(no_proxy: str) -> list[str]:
+    """Servidores o dominios de una lista como `NO_PROXY` (`*`: todos), normalizados."""
+    entries = []
+    for entry in no_proxy.replace(";", ",").replace("\n", ",").split(","):
+        entry = entry.strip().lower()
+        if "://" in entry:
+            entry = entry.split("://", 1)[1]
+        entry = entry.split("/", 1)[0]
+        if not entry.startswith("["):
+            entry = entry.rsplit(":", 1)[0]
+        entry = "*" if entry == "*" else entry.lstrip("*").lstrip(".")
+        if entry and entry not in entries:
+            entries.append(entry)
+    return entries
+
+
+def client_options(
+    module: Any,
+    ca_certs: str | None,
+    strict: bool,
+    proxy: OutgoingProxy = ENVIRONMENT_PROXY,
+    *,
+    transport: object | None = None,
+) -> dict[str, Any]:
+    """Opciones de un cliente de `httpx` (o de la copia `httpx2` del SDK de OpenAI, que se
+    pasa como `module`): los certificados de confianza y el proxy de salida (#161).
+
+    - `environment`: el del entorno (`trust_env`, como hasta ahora).
+    - `none`: sin proxy, aunque el entorno lo indique.
+    - `manual`: el configurado, salvo para las excepciones, que van directas (también en
+      cada salto de una redirección: son transportes de httpx por servidor y dominio).
+
+    Con `transport` (tests), solo los certificados y el entorno ignorado."""
+    verify = ssl_context(ca_certs, strict)
+    if proxy.mode == "environment":
+        return {"verify": verify}
+    options: dict[str, Any] = {"verify": verify, "trust_env": False}
+    if proxy.mode != "manual" or not proxy.url or transport is not None:
+        return options
+    entries = no_proxy_entries(proxy.no_proxy)
+    if "*" in entries:
+        return options
+    mounts: dict[str, Any] = {"all://": module.AsyncHTTPTransport(verify=verify, proxy=proxy.url)}
+    for entry in entries:
+        direct = module.AsyncHTTPTransport(verify=verify)
+        mounts[f"all://{entry}"] = direct
+        mounts[f"all://*.{entry}"] = direct
+    options["mounts"] = mounts
+    return options
 
 
 def _no_proxy(host: str, no_proxy: str) -> bool:
@@ -220,9 +300,10 @@ async def certificate_error(
     *,
     url: str | httpx.URL | None = None,
     requested: str | httpx.URL | None = None,
+    proxy: OutgoingProxy = ENVIRONMENT_PROXY,
 ) -> str | None:
     """Como `describe_certificate_error`, con el servidor que falla, el emisor de su
-    certificado y el proxy de salida, si lo hay (#126).
+    certificado y el proxy de salida, si lo hay (#126; el configurado, #161).
 
     El servidor es el de la petición que ha fallado o, si el error no la conserva, el de
     `url`. Si no coincide con el de `requested` (la dirección pedida), se indica que se ha
@@ -230,11 +311,13 @@ async def certificate_error(
     if _verify_reason(exc) is None:
         return None
     server = failed_server(exc) or (server_of(url) if url is not None else None)
-    proxy = issuer = None
+    shown_proxy = issuer = None
     redirected_from = None
     if server is not None:
-        proxy = proxy_for(server)
-        issuer = await certificate_issuer(server, proxy)
+        proxy_url = proxy.for_server(server)
+        shown_proxy = _without_credentials(proxy_url) if proxy_url else None
+        # Con las credenciales: el CONNECT del proxy puede pedirlas.
+        issuer = await certificate_issuer(server, proxy_url)
         origin = server_of(requested) if requested is not None else None
         if origin is not None and origin != server:
             redirected_from = origin
@@ -243,7 +326,7 @@ async def certificate_error(
         strict,
         server=server,
         issuer=issuer,
-        proxy=proxy,
+        proxy=shown_proxy,
         redirected_from=redirected_from,
     )
 
@@ -272,7 +355,8 @@ def describe_certificate_error(
     if proxy and server is not None:
         details += (
             f" La conexión pasa por el proxy {proxy}: si inspecciona TLS, el certificado es el "
-            f"del proxy; añade su CA o incluye {server.host} en NO_PROXY."
+            f"del proxy; añade su CA o excluye {server.host} del proxy (NO_PROXY o «Sin proxy "
+            f"para» en {WHERE})."
         )
     lower = reason.lower()
     if any(text in lower for text in _UNTRUSTED):

@@ -13,7 +13,6 @@ falla, el chat sigue con la estimación.
 """
 
 import logging
-import ssl
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -22,7 +21,7 @@ from typing import Any, Protocol
 import httpx
 
 from app.core.runtime_config import ConfigSource, LlmConfig, TlsConfig
-from app.core.tls import certificate_error, ssl_context
+from app.core.tls import certificate_error, client_options
 from app.services.llm import ChatMessage
 
 logger = logging.getLogger(__name__)
@@ -72,7 +71,11 @@ class VllmTokenizer:
         self._timeout = timeout
         self._transport = transport
         self._strict_x509 = tls.strict_x509
-        self._verify: ssl.SSLContext = ssl_context(tls.ca_certs, tls.strict_x509)
+        self._proxy = tls.proxy
+        # Certificados y proxy de salida (#89, #161).
+        self._options = client_options(
+            httpx, tls.ca_certs, tls.strict_x509, tls.proxy, transport=transport
+        )
 
     @property
     def endpoint(self) -> str:
@@ -86,7 +89,7 @@ class VllmTokenizer:
         }
         try:
             async with httpx.AsyncClient(
-                verify=self._verify, timeout=self._timeout, transport=self._transport
+                timeout=self._timeout, transport=self._transport, **self._options
             ) as client:
                 response = await client.post(self._endpoint, json=payload)
                 response.raise_for_status()
@@ -97,7 +100,9 @@ class VllmTokenizer:
                 f"{exc.response.text[:200]}"
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
-            certificate = await certificate_error(exc, self._strict_x509, url=self._endpoint)
+            certificate = await certificate_error(
+                exc, self._strict_x509, url=self._endpoint, proxy=self._proxy
+            )
             detail = certificate or str(exc)
             raise TokenizerError(
                 f"No se pudo contar con el tokenizador ({self._endpoint}): "

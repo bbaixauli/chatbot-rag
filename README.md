@@ -221,8 +221,10 @@ servidor descarga desde su propia red: puede acceder a páginas internas que el 
 vea desde fuera.
 
 Si las páginas, el modelo de lenguaje o los embeddings están en servidores con certificados de
-una **CA propia**, su certificado se añade en *Configuración → Certificados* (instalarlo en el
-contenedor no sirve). La **comprobación X.509 estricta** está activada por defecto y se puede
+una **CA propia**, su certificado se añade en *Configuración → Acceso y seguridad → Conexiones
+salientes* (instalarlo en el contenedor no sirve). En el mismo grupo se elige el **proxy de
+salida**: el del entorno del servidor (`HTTPS_PROXY`, por defecto), uno propio con sus
+excepciones, o ninguno, y **Probar una dirección** dice si la conexión pasa por él. La **comprobación X.509 estricta** está activada por defecto y se puede
 desactivar si los certificados de la organización no la superan (p. ej. les falta el *Authority
 Key Identifier*); la CA, la caducidad y el nombre se siguen comprobando. Ver la
 [guía de despliegue](docs/despliegue.md#certificados-de-una-ca-propia).
