@@ -15,6 +15,7 @@ const chatbot = (slug: string, extra: Partial<AdminChatbot> = {}): AdminChatbot 
   ldap_group_dn: null,
   documents: 0,
   conversations: 0,
+  overrides: {},
   ...extra,
 })
 
@@ -121,9 +122,62 @@ describe('ChatbotsPage', () => {
       description: '',
       ldap_group_dn: null,
       enabled: false,
+      overrides: {},
     })
     await userEvent.click(within(form).getByRole('button', { name: 'Cancelar' }))
     expect(screen.queryByRole('form', { name: 'Editar Título rrhh' })).toBeNull()
+  })
+
+  it('ajustes propios de búsqueda y del modelo (#163)', async () => {
+    const mock = api(
+      {
+        'GET /admin/config': () =>
+          jsonResponse({
+            groups: {
+              rag: { values: { top_k: 5, min_score: 0.3, detect_document_names: true } },
+              llm: { values: { temperature: 0.2 } },
+            },
+            providers: { llm: [], embeddings: [] },
+          }),
+        'PATCH /admin/chatbots/rrhh': () =>
+          jsonResponse(chatbot('rrhh', { overrides: { top_k: 2, detect_document_names: false } })),
+      },
+      [chatbot('general'), chatbot('rrhh', { overrides: { min_score: 0.5 } })],
+    )
+    renderApp('/admin/chatbots')
+    // La tarjeta indica que tiene ajustes propios.
+    expect(await screen.findByText('Ajustes propios')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Editar Título rrhh' }))
+    const form = screen.getByRole('form', { name: 'Editar Título rrhh' })
+    const own = within(form).getByRole('group', {
+      name: 'Ajustes propios de búsqueda y del modelo (opcional)',
+    })
+
+    // El valor global, de ejemplo; el propio, escrito.
+    const topK = within(own).getByLabelText('Fragmentos por pregunta (top-k)')
+    await waitFor(() => expect(topK).toHaveAttribute('placeholder', '5 (global)'))
+    expect(within(own).getByLabelText('Puntuación mínima (0-1)')).toHaveValue(0.5)
+    expect(within(own).getByLabelText('Temperatura')).toHaveAttribute('placeholder', '0.2 (global)')
+    const detect = within(own).getByLabelText(
+      'Buscar solo en los documentos que nombre la pregunta',
+    )
+    expect(within(detect).getByRole('option', { name: 'Como la configuración global (Sí)' }))
+
+    // Un valor fuera de rango no se envía (lo marca el propio navegador).
+    await userEvent.type(topK, '99')
+    await userEvent.click(within(form).getByRole('button', { name: 'Guardar' }))
+    expect(topK).toBeInvalid()
+    expect(mock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+
+    await userEvent.clear(topK)
+    await userEvent.type(topK, '2')
+    await userEvent.clear(within(own).getByLabelText('Puntuación mínima (0-1)'))
+    await userEvent.selectOptions(detect, 'false')
+    await userEvent.click(within(form).getByRole('button', { name: 'Guardar' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Chatbot guardado')
+    expect(bodyOf(mock, 'PATCH', '/admin/chatbots/rrhh')).toMatchObject({
+      overrides: { top_k: 2, detect_document_names: false },
+    })
   })
 
   it('guarda los cambios', async () => {

@@ -35,8 +35,8 @@ from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
-from app.core.runtime_config import RuntimeConfig, StaticConfig
-from app.db.models import Document, DocumentKind, DocumentStatus
+from app.core.runtime_config import ChatbotOverrides, RuntimeConfig, StaticConfig
+from app.db.models import Chatbot, Document, DocumentKind, DocumentStatus
 from app.db.session import build_engine, build_sessionmaker
 from app.services.backends import build_file_store, build_vector_store, close_vector_store
 from app.services.category_names import detect_categories, named_categories
@@ -913,6 +913,11 @@ async def run(args: argparse.Namespace, settings: Settings, out: TextIO) -> int:
                 if args.chatbot or args.command == "query"
                 else None
             )
+            chatbot = await session.get(Chatbot, chatbot_id) if chatbot_id is not None else None
+        if chatbot is not None and chatbot.overrides and args.command == "query":
+            # Como el chat: con los ajustes propios del chatbot (#163).
+            config = ChatbotOverrides.from_stored(chatbot.overrides).apply(config)
+            print(f"Ajustes propios del chatbot: {chatbot.overrides}\n", file=out)
         if chatbot_id is not None and args.command == "query":
             chatbot_store = store.for_chatbot(chatbot_id)
             selected = (

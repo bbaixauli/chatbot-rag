@@ -77,6 +77,8 @@ class Chatbot(Base):
     # Configuración del widget e icono (ver `services/widget.py`).
     widget: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     widget_icon: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    # Ajustes propios de búsqueda y del modelo (#163, `ChatbotOverrides`); nulo: los globales.
+    overrides: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     updated_by: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

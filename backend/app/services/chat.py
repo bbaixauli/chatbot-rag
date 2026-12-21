@@ -13,9 +13,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.runtime_config import MAX_CHARS_PER_TOKEN, MIN_CHARS_PER_TOKEN, RuntimeConfig
+from app.core.runtime_config import (
+    MAX_CHARS_PER_TOKEN,
+    MIN_CHARS_PER_TOKEN,
+    ChatbotOverrides,
+    RuntimeConfig,
+    StaticConfig,
+)
 from app.db.models import (
     AccessKind,
+    Chatbot,
     Document,
     Message,
     MessageRole,
@@ -29,7 +36,7 @@ from app.services.condense import build_condense_messages, condense_question
 from app.services.conversations import ConversationRepository, make_title
 from app.services.dashboard import QuestionRecord, record_question
 from app.services.document_names import detect_documents
-from app.services.llm import ChatMessage, LLMClient, LLMError, TokenUsage
+from app.services.llm import ChatMessage, ConfigurableLLM, LLMClient, LLMError, TokenUsage
 from app.services.prompt_budget import (
     WINDOW_FULL_RATIO,
     PromptTooLargeError,
@@ -227,6 +234,8 @@ class ChatService:
         self._tokenizer = tokenizer
         self._tokens = TokenEstimator()
         self._file_link = file_link
+        # Si la pregunta usa los ajustes propios del chatbot (#163).
+        self._overridden = False
 
     async def prepare(
         self,
@@ -250,6 +259,14 @@ class ChatService:
         """
         started = time.perf_counter()
         async with self._sessionmaker() as session:
+            # Ajustes propios del chatbot (#163): la pregunta usa la configuración global con
+            # ellos, de principio a fin (búsqueda y modelo).
+            chatbot = await session.get(Chatbot, chatbot_id)
+            if chatbot is not None and chatbot.overrides:
+                self._config = ChatbotOverrides.from_stored(chatbot.overrides).apply(self._config)
+                self._overridden = True
+                if isinstance(self._llm, ConfigurableLLM):
+                    self._llm = self._llm.client_for(self._config.llm, self._config.tls)
             repo = ConversationRepository(session)
             if conversation_id is None:
                 conversation = await repo.create(user_id, chatbot_id, title=make_title(text))
@@ -316,7 +333,10 @@ class ChatService:
 
     async def _stream(self, prepared: PreparedChat, record: QuestionRecord) -> AsyncIterator[str]:
         if self._retriever is not None:
-            self._retriever = self._retriever.for_chatbot(prepared.chatbot_id)
+            # Con ajustes propios del chatbot, el buscador usa la configuración de la pregunta.
+            self._retriever = self._retriever.for_chatbot(
+                prepared.chatbot_id, StaticConfig(self._config) if self._overridden else None
+            )
         if self._calibration is not None:
             self._tokens = await self._calibration.estimator(self._config.llm)
         record.prompt_chars_per_token = self._tokens.chars_per_token

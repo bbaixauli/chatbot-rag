@@ -78,6 +78,7 @@ async def test_create_list_and_change(admin: AsyncClient) -> None:
         "ldap_group_dn": GROUP,
         "documents": 0,
         "conversations": 0,
+        "overrides": {},
     }
     changed = await admin.patch(
         f"{URL}/rrhh",

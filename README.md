@@ -113,7 +113,14 @@ ejemplos en la [guía de despliegue](docs/despliegue.md#usuarios-con-ldap).
 En *Administración → Chatbots* se pueden crear varios chatbots en la misma aplicación. Cada uno
 tiene su título y descripción, prompt, documentos y categorías, mensaje inicial y preguntas
 sugeridas, acceso anónimo, widget y, opcionalmente, un grupo de LDAP. El modelo, los embeddings,
-la recuperación, los límites y la apariencia son comunes.
+la indexación, los límites y la apariencia son comunes.
+
+La recuperación y la temperatura también son comunes, pero cada chatbot puede tener **ajustes
+propios** (*Chatbots → Editar*): fragmentos por pregunta, puntuación mínima, fragmentos
+vecinos, documento completo, detección de documentos y categorías nombrados y temperatura. Los
+que se dejan vacíos usan los de *Configuración* (aparecen de ejemplo); también los usan
+`app.diagnose query --chatbot` y el widget. Los de la indexación (troceado, embeddings,
+preprocesado) no se pueden cambiar por chatbot: los documentos de todos se indexan igual.
 
 Si se puede usar más de uno, al entrar se elige y se puede **cambiar de chatbot** en cualquier
 momento; cada uno tiene su historial. Con uno solo se entra directamente. Un documento pertenece

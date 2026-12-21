@@ -13,6 +13,19 @@ export interface AdminChatbot {
   ldap_group_dn: string | null
   documents: number
   conversations: number
+  /** Ajustes propios de búsqueda y del modelo (#163); los que no están se heredan. */
+  overrides: ChatbotOverrides
+}
+
+/** Ajustes que un chatbot puede tener propios (#163). */
+export interface ChatbotOverrides {
+  top_k?: number
+  min_score?: number
+  neighbor_chunks?: number
+  full_document_max_chars?: number
+  detect_document_names?: boolean
+  detect_category_names?: boolean
+  temperature?: number
 }
 
 export interface NewChatbot {
@@ -22,7 +35,9 @@ export interface NewChatbot {
   ldap_group_dn: string | null
 }
 
-export type ChatbotChanges = Partial<Omit<NewChatbot, 'slug'> & { enabled: boolean }>
+export type ChatbotChanges = Partial<
+  Omit<NewChatbot, 'slug'> & { enabled: boolean; overrides: ChatbotOverrides }
+>
 
 export const ADMIN_CHATBOTS_KEY = ['admin', 'chatbots'] as const
 
