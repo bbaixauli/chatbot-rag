@@ -249,7 +249,8 @@ class DocumentSource(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     chatbot_id: Mapped[int] = mapped_column(ForeignKey("chatbots.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
-    # `smb` (\\servidor\recurso\ruta) o `local` (ruta dentro de CHATBOT_SOURCES_LOCAL_ROOT).
+    # `smb` (\\servidor\recurso\ruta), `local` (ruta dentro de CHATBOT_SOURCES_LOCAL_ROOT) o
+    # `webdav` (https://servidor/ruta, #180).
     kind: Mapped[str] = mapped_column(String(16))
     location: Mapped[str] = mapped_column(String(1024))
     # Credenciales (SMB): usuario («DOMINIO\usuario») y contraseña cifrada.

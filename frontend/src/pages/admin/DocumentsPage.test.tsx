@@ -1077,6 +1077,29 @@ describe('Orígenes sincronizados (#179)', () => {
     expect(await within(sources).findByText(/Todavía no se ha revisado/)).toBeVisible()
   })
 
+  it('cada tipo de origen tiene su ayuda y pide credenciales si hacen falta (#180)', async () => {
+    documentsApi([], { 'GET /admin/sources': () => jsonResponse([]) }, [rrhh])
+    renderApp('/admin/documents')
+
+    const sources = await screen.findByRole('region', { name: 'Orígenes sincronizados' })
+    await userEvent.click(within(sources).getByRole('button', { name: 'Añadir un origen' }))
+    const form = within(sources).getByRole('form', { name: 'Añadir un origen' })
+    const kind = within(form).getByLabelText('Tipo')
+
+    await userEvent.selectOptions(kind, 'WebDAV (Nextcloud, SharePoint local…)')
+    expect(within(form).getByLabelText('Carpeta')).toHaveAccessibleDescription(
+      /remote\.php\/dav\/files/,
+    )
+    expect(within(form).getByLabelText('Usuario')).toBeVisible()
+    expect(within(form).getByLabelText('Contraseña')).toBeVisible()
+
+    await userEvent.selectOptions(kind, 'Carpeta del servidor')
+    expect(within(form).getByLabelText('Carpeta')).toHaveAccessibleDescription(
+      /CHATBOT_SOURCES_LOCAL_ROOT/,
+    )
+    expect(within(form).queryByLabelText('Usuario')).toBeNull()
+  })
+
   it('al eliminar un origen pregunta si se borran sus documentos', async () => {
     const deleted: string[] = []
     documentsApi([], {

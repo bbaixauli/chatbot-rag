@@ -984,13 +984,14 @@ export const t = {
   sources: {
     title: 'Orígenes sincronizados',
     description:
-      'Carpetas compartidas de la red o del servidor cuyos documentos se añaden y se revisan periódicamente: los nuevos se dan de alta, los que cambian se reindexan y los que desaparecen se borran tras faltar en varias revisiones seguidas.',
+      'Carpetas compartidas de la red, de WebDAV o del servidor cuyos documentos se añaden y se revisan periódicamente: los nuevos se dan de alta, los que cambian se reindexan y los que desaparecen se borran tras faltar en varias revisiones seguidas.',
     add: 'Añadir un origen',
     empty: 'Todavía no hay orígenes.',
-    kinds: { smb: 'Carpeta compartida (SMB)', local: 'Carpeta del servidor' } as Record<
-      string,
-      string
-    >,
+    kinds: {
+      smb: 'Carpeta compartida (SMB)',
+      webdav: 'WebDAV (Nextcloud, SharePoint local…)',
+      local: 'Carpeta del servidor',
+    } as Record<string, string>,
     fields: {
       name: 'Nombre',
       kind: 'Tipo',
@@ -1007,9 +1008,11 @@ export const t = {
     },
     hints: {
       smb: 'Por ejemplo \\\\servidor\\documentos\\normativa. Si el servidor usa otro puerto: \\\\servidor:1445\\documentos.',
+      webdav:
+        'Dirección completa de la carpeta, por ejemplo https://nube.example/remote.php/dav/files/usuario/Normativa o https://sharepoint.example/sitios/rrhh/Documentos. Usa el certificado y el proxy de Conexiones salientes.',
       local:
         'Ruta dentro de la carpeta habilitada en el servidor (CHATBOT_SOURCES_LOCAL_ROOT), por ejemplo normativa.',
-      username: 'DOMINIO\\usuario o usuario. Vacío: como invitado.',
+      username: 'DOMINIO\\usuario o usuario. Vacío: sin autenticación (como invitado en SMB).',
       passwordSaved: 'Hay una contraseña guardada: déjalo vacío para conservarla.',
       clearPassword: 'Quitar la contraseña guardada',
       folders: 'Como en los ZIP: Normativa/Becas → «Normativa - Becas», que se crea si no existe.',
